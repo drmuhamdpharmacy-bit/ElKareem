@@ -359,7 +359,7 @@ function clone(o){return JSON.parse(JSON.stringify(o))}
 function stableStr(v){if(v===null||typeof v!=='object')return JSON.stringify(v)??'null';if(Array.isArray(v))return'['+v.map(stableStr).join(',')+']';return'{'+Object.keys(v).sort().filter(k=>v[k]!==undefined&&typeof v[k]!=='function').map(k=>JSON.stringify(k)+':'+stableStr(v[k])).join(',')+'}'}
 function loginEmail(u){return u.trim().toLowerCase()+'@'+LOGIN_DOMAIN}
 function genPassword(){const c='abcdefghjkmnpqrstuvwxyz23456789';const a=new Uint32Array(8);crypto.getRandomValues(a);return Array.from(a,x=>c[x%c.length]).join('')}
-const ERR_AR={photo_required:'هذه المهمة تحتاج صورة إثبات — ارفع الصورة أولاً',username_taken:'اسم المستخدم مستخدم بالفعل',invalid_username:'اسم المستخدم: 3-30 حرفاً إنجليزياً صغيراً أو أرقام (a-z 0-9 . _ -)',password_too_short:'كلمة المرور يجب ألا تقل عن 6 أحرف',not_allowed:'غير مسموح لك بهذا الإجراء',cannot_delete_self:'لا يمكنك حذف حسابك',bad_image:'صيغة الصورة غير مدعومة',not_employee:'هذا الحساب غير مرتبط بموظف',branch_required:'اختر الفرع لهذا الحساب',bad_dates:'تواريخ غير صحيحة',not_found:'غير موجود'};
+const ERR_AR={wrong_branch:'هذا الفرع ليس من الفروع التي تعمل بها',photo_required:'هذه المهمة تحتاج صورة إثبات — ارفع الصورة أولاً',username_taken:'اسم المستخدم مستخدم بالفعل',invalid_username:'اسم المستخدم: 3-30 حرفاً إنجليزياً صغيراً أو أرقام (a-z 0-9 . _ -)',password_too_short:'كلمة المرور يجب ألا تقل عن 6 أحرف',not_allowed:'غير مسموح لك بهذا الإجراء',cannot_delete_self:'لا يمكنك حذف حسابك',bad_image:'صيغة الصورة غير مدعومة',not_employee:'هذا الحساب غير مرتبط بموظف',branch_required:'اختر الفرع لهذا الحساب',bad_dates:'تواريخ غير صحيحة',not_found:'غير موجود'};
 function errMsg(e){const m=(e&&(e.message||e.error_description))||String(e);for(const k in ERR_AR)if(m.includes(k))return ERR_AR[k];return m}
 
 let sb=null;
@@ -882,7 +882,7 @@ async function doLogout(){
   await sb.auth.signOut();
   logoutLocal();
 }
-function logoutLocal(){CRM.reset();FIN.reset();NOTIF.reset();stopKiosk();document.querySelectorAll('.toast').forEach(t=>t.remove());state.loggedIn=false;state.user=null;state.myPerfEmpId=null;state.modal=null;resetData();render()}
+function logoutLocal(){_myBranches=null;CRM.reset();FIN.reset();NOTIF.reset();stopKiosk();document.querySelectorAll('.toast').forEach(t=>t.remove());state.loggedIn=false;state.user=null;state.myPerfEmpId=null;state.modal=null;resetData();render()}
 
 // ══════════════════════════════════════════════
 //  NOTIFICATIONS
@@ -1809,6 +1809,22 @@ function lateExcusesCard(){
     <p style="color:var(--text2);font-size:12px;margin-bottom:10px">يوم التأخير الذي عليه إذن لا يُحسب تأخيراً. المعتاد ${LATE_WARN} مرات في الشهر — بعدها يظهر لك تنبيه قبل الموافقة (الحد الأقصى ${LATE_MAX}). الموظف يطلبه من «إجازاتي»، أو تضيفه أنت هنا إذا أبلغك.</p>
     ${list.length?list.map(x=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px;flex-wrap:wrap"><span><strong>${esc((employees.find(e=>e.id===x.id)||{}).name||x.id)}</strong> — ${fmtDay(x.date)}${x.note?` <span style="color:var(--text2)">— ${esc(x.note)}</span>`:''}${x.by?` <span style="color:var(--text3);font-size:11px">(${esc(x.by)})</span>`:''}</span><span>${(u=>`<span class="badge ${u>LATE_WARN?'badge-red':'badge-gray'}">${u>LATE_WARN?'⚠️ ':''}${u} هذا الشهر</span>`)(excusesOf(x.id,mk).length)} <button class="btn btn-danger btn-xs" data-del-excuse="${esc(x.id)}|${esc(x.date)}">×</button></span></div>`).join(''):'<p style="color:var(--text3);font-size:13px">لا توجد أذونات هذا الشهر</p>'}</div>`;
 }
+// branches the signed-in employee / supervisor works in (main first) — for the «الفرع» list in requests
+let _myBranches=null;
+function myBranchesList(){
+  if(_myBranches===null){_myBranches='loading';sb.rpc('my_branches').then(({data,error})=>{_myBranches=!error&&Array.isArray(data)&&data.length?data:[{id:state.user.branch,name:branchName(state.user.branch)}];render()})}
+  return Array.isArray(_myBranches)?_myBranches:[];
+}
+function branchPick(id){
+  const list=myBranchesList();if(list.length<2)return'';
+  const cur=list.some(b=>b.id===state.branch)?state.branch:list[0].id;
+  return`<div class="form-group"><label>🏢 الفرع الذي سيستلم الطلب</label><select id="${id}">${list.map(b=>`<option value="${esc(b.id)}"${b.id===cur?' selected':''}>${esc(b.name)}</option>`).join('')}</select></div>`;
+}
+async function requestLeaveIn(selId,args){
+  const br=document.getElementById(selId)?.value;
+  if(br&&br!==state.user.branch)return sb.rpc('emp_request_leave_in',{p_branch:br,...args});
+  return sb.rpc('emp_request_leave',args);
+}
 function renderMyLeaves(){
   if(!state.user.empId)return`<div class="card" style="text-align:center;color:var(--text3);padding:40px">هذه الصفحة للموظفين المرتبطين بحساب</div>`;
   const rows=lazy('leaves',isStaff()?state.branch:'me',loadLeaves);
@@ -1817,13 +1833,13 @@ function renderMyLeaves(){
   return`<div class="card" style="margin-bottom:16px;border:1px solid #bfdbfe"><div class="section-header"><h3>⏰ إذن تأخير</h3><span class="badge ${used>=LATE_WARN?'badge-gold':'badge-blue'}">استخدمت هذا الشهر: ${used}</span></div>
     <p style="color:var(--text2);font-size:12px;margin-bottom:12px">إذا كنت ستتأخر، أرسل الطلب قبلها. بعد موافقة المشرف لا يُحسب هذا اليوم تأخيراً.</p>
     <div class="form-row"><div class="form-group"><label>اليوم</label><input type="date" id="late-date" value="${todayCairo()}"></div><div class="form-group"><label>سأصل تقريباً الساعة</label><input type="time" id="late-time"></div></div>
-    <div class="form-group"><label>السبب</label><input id="late-note" maxlength="200" placeholder="مثال: موعد عند الطبيب"></div>
+    <div class="form-group"><label>السبب</label><input id="late-note" maxlength="200" placeholder="مثال: موعد عند الطبيب"></div>${branchPick('late-branch')}
     <button class="btn btn-primary" id="submit-late-btn"${left?'':' disabled'}>📨 إرسال طلب إذن التأخير</button></div>
   <div class="card" style="margin-bottom:16px"><h3 style="margin-bottom:14px">🌴 طلب إجازة جديد</h3>
     <div class="form-row"><div class="form-group"><label>من يوم</label><input type="date" id="leave-from" value="${today}"></div><div class="form-group"><label>إلى يوم</label><input type="date" id="leave-to" value="${today}"></div></div>
-    <div class="form-row"><div class="form-group"><label>النوع</label><select id="leave-kind">${LEAVE_KINDS.map(k=>`<option>${k}</option>`).join('')}</select></div><div class="form-group"><label>ملاحظة (اختياري)</label><input id="leave-note" maxlength="500"></div></div>
+    <div class="form-row"><div class="form-group"><label>النوع</label><select id="leave-kind">${LEAVE_KINDS.map(k=>`<option>${k}</option>`).join('')}</select></div><div class="form-group"><label>ملاحظة (اختياري)</label><input id="leave-note" maxlength="500"></div></div>${branchPick('leave-branch')}
     <button class="btn btn-primary" id="submit-leave-btn">📨 إرسال الطلب</button></div>
-  <div class="card"><h3 style="margin-bottom:12px">📋 طلباتي</h3>${!rows?loadingHTML:mine.length?mine.map(r=>`<div class="card-sm" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div>${r.kind===LATE_KIND?`<div style="font-weight:700">⏰ إذن تأخير — ${fmtDay(r.from_date)}</div>${r.note?`<div style="font-size:13px;color:var(--text2)">${esc(r.note)}</div>`:''}`:`<div style="font-weight:700">${esc(r.kind||'')} — ${leaveDays(r)} يوم</div><div style="font-size:13px;color:var(--text2)">${esc(r.from_date)} ← ${esc(r.to_date)}</div>`}${r.decided_by?`<div style="font-size:11px;color:var(--text3)">بواسطة: ${esc(r.decided_by)}</div>`:''}${r.status==='rejected'&&r.decision_note?`<div style="font-size:12px;color:var(--danger);margin-top:3px;font-weight:700">سبب الرفض: ${esc(r.decision_note)}</div>`:''}</div><div style="display:flex;gap:6px;align-items:center">${leaveStatusBadge(r.status)}${r.status==='pending'?`<button class="btn btn-ghost btn-xs" data-leave-cancel="${r.id}">إلغاء</button>`:''}</div></div>`).join(''):'<p style="color:var(--text3)">لا توجد طلبات</p>'}</div>`;
+  <div class="card"><h3 style="margin-bottom:12px">📋 طلباتي</h3>${!rows?loadingHTML:mine.length?mine.map(r=>`<div class="card-sm" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div>${myBranchesList().length>1?`<div style="font-size:11px;color:var(--text3)">🏢 ${esc((myBranchesList().find(b=>b.id===r.branch)||{}).name||r.branch||'')}</div>`:''}${r.kind===LATE_KIND?`<div style="font-weight:700">⏰ إذن تأخير — ${fmtDay(r.from_date)}</div>${r.note?`<div style="font-size:13px;color:var(--text2)">${esc(r.note)}</div>`:''}`:`<div style="font-weight:700">${esc(r.kind||'')} — ${leaveDays(r)} يوم</div><div style="font-size:13px;color:var(--text2)">${esc(r.from_date)} ← ${esc(r.to_date)}</div>`}${r.decided_by?`<div style="font-size:11px;color:var(--text3)">بواسطة: ${esc(r.decided_by)}</div>`:''}${r.status==='rejected'&&r.decision_note?`<div style="font-size:12px;color:var(--danger);margin-top:3px;font-weight:700">سبب الرفض: ${esc(r.decision_note)}</div>`:''}</div><div style="display:flex;gap:6px;align-items:center">${leaveStatusBadge(r.status)}${r.status==='pending'?`<button class="btn btn-ghost btn-xs" data-leave-cancel="${r.id}">إلغاء</button>`:''}</div></div>`).join(''):'<p style="color:var(--text3)">لا توجد طلبات</p>'}</div>`;
 }
 function approvedLeavesCard(){
   const rows=lazy('leaves',state.branch,loadLeaves);if(!rows)return'';
@@ -2254,7 +2270,7 @@ function bindEvents(){
     if(rows.some(r=>r.emp_id===state.user.empId&&r.kind===LATE_KIND&&r.from_date===date&&r.status!=='rejected')){showToast('أرسلت طلباً لهذا اليوم بالفعل','error');return}
     if(excusesUsed(state.user.empId,mk,rows)>=LATE_MAX){showToast(`استخدمت الحد الأقصى (${LATE_MAX} أذونات تأخير) في ${mkLabel(mk)}`,'error');return}
     e.target.disabled=true;
-    const{error}=await sb.rpc('emp_request_leave',{p_from:date,p_to:date,p_kind:LATE_KIND,p_note:[time?'الوصول المتوقع '+time:'',note].filter(Boolean).join(' — ')});
+    const{error}=await requestLeaveIn('late-branch',{p_from:date,p_to:date,p_kind:LATE_KIND,p_note:[time?'الوصول المتوقع '+time:'',note].filter(Boolean).join(' — ')});
     e.target.disabled=false;
     if(error){showToast(errMsg(error),'error');return}
     await loadLeaves();render();showToast('تم إرسال طلب إذن التأخير ✓');
@@ -2266,7 +2282,7 @@ function bindEvents(){
     const from=document.getElementById('leave-from').value,to=document.getElementById('leave-to').value;
     if(!from||!to||to<from){showToast('تأكد من التواريخ («إلى» بعد «من»)','error');return}
     e.target.disabled=true;
-    const{error}=await sb.rpc('emp_request_leave',{p_from:from,p_to:to,p_kind:document.getElementById('leave-kind').value,p_note:document.getElementById('leave-note').value.trim()});
+    const{error}=await requestLeaveIn('leave-branch',{p_from:from,p_to:to,p_kind:document.getElementById('leave-kind').value,p_note:document.getElementById('leave-note').value.trim()});
     e.target.disabled=false;
     if(error){showToast(errMsg(error),'error');return}
     await loadLeaves();render();showToast('تم إرسال الطلب ✓');
@@ -2623,8 +2639,10 @@ function bindEvents(){
         if(isStaff()){m.employeeImageData=img;if(andComplete)m.completed=true;saveAll()}
         else{
           saveBtn.disabled=true;saveBtn.textContent='⏳ جاري الرفع…';
-          let{error}=await sb.rpc('emp_mission_action',{p_mk:mk,p_id:missionId,p_action:'photo',p_img:img});
-          if(!error){m.employeeImageData=img;if(andComplete){({error}=await sb.rpc('emp_mission_action',{p_mk:mk,p_id:missionId,p_action:'complete'}));if(!error)m.completed=true}}
+          // photo + done in ONE step (the server saves both together); older database → the two-step way
+          let{error}=await sb.rpc('emp_mission_action',{p_mk:mk,p_id:missionId,p_action:andComplete?'photo_complete':'photo',p_img:img});
+          if(error&&andComplete&&/bad_action/.test(error.message)){({error}=await sb.rpc('emp_mission_action',{p_mk:mk,p_id:missionId,p_action:'photo',p_img:img}));if(!error){m.employeeImageData=img;({error}=await sb.rpc('emp_mission_action',{p_mk:mk,p_id:missionId,p_action:'complete'}))}}
+          if(!error){m.employeeImageData=img;if(andComplete)m.completed=true}
           if(error){saveBtn.disabled=false;saveBtn.textContent=label;showToast(errMsg(error),'error');if(m.employeeImageData){state.modal=null;_pendingImg=null;render()}return}
         }
         state.modal=null;_pendingImg=null;render();showToast(andComplete?'تم رفع الصورة وإتمام المهمة ✓':'تم رفع الصورة بنجاح ✓');

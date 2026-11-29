@@ -159,6 +159,17 @@ begin
 end $function$;
 
 -- 4. Missions and messages from every branch the employee belongs to
+-- Patch ONE mission (by id, for this employee) wherever it is stored — any month key — and leave the rest as is.
+create or replace function public._emp_patch_mission(d jsonb, p_emp text, p_id text, p_patch jsonb)
+ returns jsonb language sql immutable as $$
+  select case when jsonb_typeof(d) <> 'object' then d else coalesce((
+    select jsonb_object_agg(k, case when jsonb_typeof(v) = 'array' then
+             (select coalesce(jsonb_agg(case when m ->> 'id' = p_id and m ->> 'empId' = p_emp then m || p_patch else m end order by o), '[]'::jsonb)
+                from jsonb_array_elements(v) with ordinality t(m, o))
+           else v end)
+      from jsonb_each(d) e(k, v)), d) end $$;
+revoke execute on function public._emp_patch_mission(jsonb, text, text, jsonb) from public, anon, authenticated;
+
 create or replace function public.emp_mission_action(p_mk text, p_id text, p_action text, p_img text default null::text)
  returns void language plpgsql security definer set search_path to 'public' as $function$
 declare
@@ -169,23 +180,35 @@ declare
   v_can   boolean;
   v_req   boolean;   -- this mission needs a proof photo (set by the owner / supervisor)
   v_has   boolean;   -- the employee already uploaded it
+  v_found boolean;
 begin
   if v_emp is null or v_b is null then raise exception 'not_employee'; end if;
   v_bs := public._emp_branches(v_emp, v_b);
-  if p_id is not null then
-    select bool_or(coalesce((m ->> 'photoRequired')::boolean, false)),
-           bool_or(coalesce(m ->> 'employeeImageData', '') <> '')
-      into v_req, v_has
-      from public.app_store s, jsonb_array_elements(case when jsonb_typeof(s.data -> p_mk) = 'array' then s.data -> p_mk else '[]'::jsonb end) m
-     where s.id = any(array(select x || '/missions' from unnest(v_bs) x))
-       and m ->> 'id' = p_id and m ->> 'empId' = v_emp;
+
+  -- «seen» marks all of this month's missions: unchanged
+  if p_action = 'seen' then
+    update public.app_store
+       set data = public._patch_missions(data, p_mk, v_emp, null, '{"seenByEmployee":true}'::jsonb, p_action), updated_at = now()
+     where id = any(array(select x || '/missions' from unnest(v_bs) x));
+    update public.emp_view
+       set data = jsonb_set(data, '{missions}', public._patch_missions(coalesce(data -> 'missions', '{}'::jsonb), p_mk, v_emp, null, '{"seenByEmployee":true}'::jsonb, p_action)),
+           updated_at = now()
+     where (emp_id = v_emp or left(emp_id, length(v_emp) + 1) = v_emp || '@') and data is not null;
+    return;
   end if;
-  if p_action = 'complete' then
-    if coalesce(v_req, false) and not coalesce(v_has, false) then raise exception 'photo_required'; end if;
-    v_patch := '{"completed":true}'::jsonb;
-  elsif p_action = 'seen' then
-    v_patch := '{"seenByEmployee":true}'::jsonb; p_id := null;
-  elsif p_action = 'photo' then
+
+  -- the mission, in any month of any of the employee's branches
+  select bool_or(true), bool_or(coalesce((m ->> 'photoRequired')::boolean, false)),
+         bool_or(coalesce(m ->> 'employeeImageData', '') <> '')
+    into v_found, v_req, v_has
+    from public.app_store s,
+         jsonb_each(case when jsonb_typeof(s.data) = 'object' then s.data else '{}'::jsonb end) mo,
+         jsonb_array_elements(case when jsonb_typeof(mo.value) = 'array' then mo.value else '[]'::jsonb end) m
+   where s.id = any(array(select x || '/missions' from unnest(v_bs) x))
+     and m ->> 'id' = p_id and m ->> 'empId' = v_emp;
+  if not coalesce(v_found, false) then raise exception 'not_found'; end if;
+
+  if p_action in ('photo', 'photo_complete') then
     if p_img is null or length(p_img) > 6000000
        or p_img !~ '^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$' then raise exception 'bad_image'; end if;
     select bool_or(coalesce((e ->> 'canUploadPhoto')::boolean, false)) into v_can
@@ -195,15 +218,19 @@ begin
     -- allowed for employees with photo permission, and always for a mission that requires a proof photo
     if not (coalesce(v_can, false) or coalesce(v_req, false)) then raise exception 'not_allowed'; end if;
     v_patch := jsonb_build_object('employeeImageData', p_img);
+    if p_action = 'photo_complete' then v_patch := v_patch || '{"completed":true}'::jsonb; end if;   -- photo + done in one step
+  elsif p_action = 'complete' then
+    if coalesce(v_req, false) and not coalesce(v_has, false) then raise exception 'photo_required'; end if;
+    v_patch := '{"completed":true}'::jsonb;
   else
     raise exception 'bad_action';
   end if;
+
   update public.app_store
-     set data = public._patch_missions(data, p_mk, v_emp, p_id, v_patch, p_action), updated_at = now()
+     set data = public._emp_patch_mission(data, v_emp, p_id, v_patch), updated_at = now()
    where id = any(array(select x || '/missions' from unnest(v_bs) x));
   update public.emp_view
-     set data = jsonb_set(data, '{missions}',
-                 public._patch_missions(coalesce(data -> 'missions', '{}'::jsonb), p_mk, v_emp, p_id, v_patch, p_action)),
+     set data = jsonb_set(data, '{missions}', public._emp_patch_mission(coalesce(data -> 'missions', '{}'::jsonb), v_emp, p_id, v_patch)),
          updated_at = now()
    where (emp_id = v_emp or left(emp_id, length(v_emp) + 1) = v_emp || '@') and data is not null;
 end $function$;
@@ -238,3 +265,33 @@ create policy view_read on public.emp_view for select using (
   or emp_id = ('_lb/' || my_branch()));
 
 select 'تم ✓ — الموظف في أكثر من فرع جاهز' as result;
+
+-- 6. Requests (leave / late permission) in the branch the employee chooses
+-- the signed-in user's branches (main first) with their names — for the «الفرع» list
+create or replace function public.my_branches() returns jsonb
+ language plpgsql stable security definer set search_path to 'public' as $function$
+declare v_emp text := public.my_emp_id(); v_b text := public.my_branch();
+begin
+  if v_b is null then return '[]'::jsonb; end if;
+  return (select coalesce(jsonb_agg(jsonb_build_object('id', x, 'name', coalesce(public._branch(x) ->> 'name', x)) order by (x <> v_b), x), '[]'::jsonb)
+            from unnest(case when v_emp is null then array[v_b] else public._emp_branches(v_emp, v_b) end) x);
+end $function$;
+
+-- creates the request with the usual function, then puts it in the chosen branch (one the employee works in)
+create or replace function public.emp_request_leave_in(p_branch text, p_from text, p_to text, p_kind text, p_note text default null)
+ returns void language plpgsql security definer set search_path to 'public' as $function$
+declare v_emp text := public.my_emp_id(); v_b text := public.my_branch(); v_id bigint;
+begin
+  if v_emp is null or v_b is null then raise exception 'not_employee'; end if;
+  if p_branch is not null and p_branch <> v_b and not (p_branch = any(public._emp_branches(v_emp, v_b))) then raise exception 'wrong_branch'; end if;
+  execute format('select public.emp_request_leave(p_from => %L, p_to => %L, p_kind => %L, p_note => %L)', p_from, p_to, p_kind, p_note);
+  if p_branch is null or p_branch = v_b then return; end if;
+  select max(id) into v_id from public.leave_requests
+   where emp_id = v_emp and status = 'pending' and from_date = p_from::date and kind = p_kind;
+  update public.leave_requests set branch = p_branch, emp_name = coalesce(public._emp_name(p_branch, v_emp), emp_name) where id = v_id;
+end $function$;
+
+revoke all on function public.my_branches() from public, anon;
+grant execute on function public.my_branches() to authenticated;
+revoke all on function public.emp_request_leave_in(text, text, text, text, text) from public, anon;
+grant execute on function public.emp_request_leave_in(text, text, text, text, text) to authenticated;

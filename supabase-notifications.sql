@@ -192,6 +192,13 @@ declare v_what text;
 begin
   v_what := case when new.kind = 'إذن تأخير' then 'إذن تأخير يوم ' || to_char(new.from_date, 'DD/MM')
                  else coalesce(new.kind, 'إجازة') || ' من ' || to_char(new.from_date, 'DD/MM') || ' إلى ' || to_char(new.to_date, 'DD/MM') end;
+  -- moved to another branch right after it was made (employee working in two branches): tell that branch instead
+  if tg_op = 'UPDATE' and new.status = 'pending' and new.branch is distinct from old.branch then
+    delete from public.notifications where ref = 'leave:' || new.id and push_sent_at is null;
+    perform public._notify_staff(new.branch, 'leave_request', '🌴 طلب جديد ينتظر قرارك',
+      coalesce(new.emp_name, new.emp_id) || ' — ' || v_what, '?p=leaves', 'leave:' || new.id || ':' || new.branch);
+    return new;
+  end if;
   if tg_op = 'INSERT' and new.status = 'pending' then
     perform public._notify_staff(new.branch, 'leave_request', '🌴 طلب جديد ينتظر قرارك',
       coalesce(new.emp_name, new.emp_id) || ' — ' || v_what, '?p=leaves', 'leave:' || new.id);
