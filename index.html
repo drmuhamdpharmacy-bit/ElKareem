@@ -340,7 +340,7 @@ const USERS_DEFAULT=[
   {username:'fatma',role:'employee',empId:'EK012',name:'فاطمة عز',pages:EMP_PAGES},
   {username:'ayamok',role:'employee',empId:'EK013',name:'آية مختار',pages:EMP_PAGES}
 ];
-const SENIOR_ASSIGNS={'EK002':['EK003','EK004','EK005','EK006','EK007','EK008','EK009','EK010','EK011','EK012','EK013'],'EK006':['EK004','EK007','EK008','EK011','EK012','EK013']};
+// Supervisors manage every current employee of their branch (the old fixed list of codes per supervisor hid newer employees).
 const MONTHS_AR=['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const DAYS_AR=['السبت','الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة'];
 const KPI_W_DEF={hours:15,attendance:10,punctuality:10,lateness:10,sales:15,missions:25,satisfaction:10,teamwork:5};
@@ -905,7 +905,7 @@ function buildOwnerNotifs(){
 function buildSeniorNotifs(){
   const mk=monthKey(),notifs=[];
   const myEmpId=state.user.empId;
-  const assignedEmps=myEmpId?(SENIOR_ASSIGNS[myEmpId]||employees.map(e=>e.id)):[];
+  const assignedEmps=employees.map(e=>e.id);
   const pending=(missions[mk]||[]).filter(m=>assignedEmps.includes(m.empId)&&m.completed&&m.score===undefined);
   if(pending.length>0){const id='senior_pending_'+mk+'_'+myEmpId;if(!state.dismissedNotifs.includes(id))notifs.push({id,type:'owner',icon:'🎯',msg:`${pending.length} مهمة مكتملة تنتظر التقييم`})}
   return notifs;
@@ -2063,7 +2063,7 @@ function renderModal(){
       <div class="form-group"><label>كلمة تقدير (اختياري)</label><input id="badge-note" type="text" maxlength="120" placeholder="مثال: شكراً لتغطية وردية زميلك يوم الجمعة"></div>
       <div class="modal-footer"><button class="btn btn-ghost" id="modal-cancel-2">إلغاء</button><button class="btn btn-primary" id="modal-save">🏅 منح الوسام</button></div>`;
   } else if(m.type==='add-mission'){
-    const ca=state.user.role==='owner'?employees:(SENIOR_ASSIGNS[state.user.empId]||employees.map(e=>e.id)).map(id=>employees.find(e=>e.id===id)).filter(Boolean);
+    const ca=state.user.role==='owner'?employees:employees.filter(e=>e.id!==state.user.empId);   // a supervisor: everyone in the branch except themselves
     content=`<div class="modal-header"><h3>🎯 إضافة مهمة جديدة</h3><button class="modal-close" id="modal-cancel">✕</button></div><div class="form-group"><label>الموظف</label><select id="modal-emp">${ca.map(e=>`<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></div><div class="form-row"><div class="form-group"><label>عنوان المهمة</label><input id="modal-title" type="text"></div><div class="form-group"><label>يبدأ يوم</label><input type="date" id="modal-start" value="${todayCairo()}"></div><div class="form-group"><label>آخر موعد للإنجاز</label><input type="date" id="modal-due" value="${defaultTaskDue()}"></div></div><div class="form-group"><label>التفاصيل</label><textarea id="modal-desc" rows="3"></textarea></div><label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:14px;padding:10px 12px;background:var(--bg3);border-radius:8px;cursor:pointer;font-size:13px"><input type="checkbox" id="modal-photo-req" style="width:auto;margin-top:3px"><span><strong>📷 صورة إثبات إلزامية</strong><br><span style="color:var(--text2);font-size:12px">لا يستطيع الموظف إتمام المهمة إلا بعد تصوير ما قام به (مثل الترتيب والتنظيف)</span></span></label><div class="form-group"><label>صورة المهمة (اختياري — حتى 15MB)</label><div class="img-upload-area" id="img-drop-area" onclick="document.getElementById('mission-img-input').click()"><div id="img-preview-wrap">${_pendingImg?`<img src="${_pendingImg}" style="width:100%;max-height:180px;object-fit:cover;border-radius:8px"><div style="font-size:12px;color:var(--success);margin-top:6px;font-weight:700">✅ تم تحميل الصورة</div>`:`<div style="font-size:32px;margin-bottom:6px">📷</div><div style="font-size:13px">اضغط أو اسحب صورة هنا</div>`}</div></div><input type="file" id="mission-img-input" accept="image/*" capture="environment" style="display:none"><input type="file" id="mission-img-gallery" accept="image/*" style="display:none"><div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="btn btn-ghost btn-sm" style="flex:1" onclick="document.getElementById('mission-img-input').click()">📷 الكاميرا</button><button type="button" class="btn btn-ghost btn-sm" style="flex:1" onclick="document.getElementById('mission-img-gallery').click()">🖼️ من المعرض</button></div></div><div class="modal-footer"><button class="btn btn-ghost" id="modal-cancel-2">إلغاء</button><button class="btn btn-primary" id="modal-save">💾 حفظ</button></div>`;
   } else if(m.type==='postpone-mission'){
     const{start,due}=missionDates(m.mission),t=todayCairo();
