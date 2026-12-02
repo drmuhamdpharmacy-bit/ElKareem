@@ -83,28 +83,45 @@ async function loadMe() {
   try { S.me = await rpc('cust_me', {p_token: S.token}); }
   catch (e) { if (/not_signed_in/.test(e.message)) { localStorage.removeItem(TK); S.token = null; S.me = null; } else toast(errMsg(e), true); }
 }
-async function start() { await Promise.all([loadBranches(), loadMe()]); render(); setInterval(async () => { await loadBranches(); if (S.tab === 'home' && !S.busy) render(); }, 60000); }
+async function start() { await Promise.all([loadBranches(), loadMe()]); render(); setInterval(refreshBranches, 60000); }
+// every minute: only the branch-status box is redrawn — never the forms (redrawing the page wiped what the customer was typing)
+async function refreshBranches() { await loadBranches(); const box = $('branch-cards'); if (box) box.innerHTML = branchCards(); }
 
 // ---------------------------------------------------------------- screens
 const brName = (id) => (S.branches.find((b) => b.id === id) || {}).name || '';
 function header() {
   return `<div class="top"><div class="brand"><img src="icon-192.png" alt=""><div>صيدليات الكريم<div class="small" style="font-weight:500">${S.me ? 'أهلاً ' + esc(S.me.name.split(' ')[0]) : 'صيدليتك في جيبك'}</div></div></div></div>`;
 }
+const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const t12 = (t) => { const [h, m] = String(t).split(':').map(Number); return `${(h % 12) || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'ص' : 'م'}`; };
+function hoursText(h) {
+  if (!h || (!h.h24 && !(h.from && h.to))) return '';
+  const off = (h.off || []).length ? ` · إجازة: ${h.off.map((d) => DAYS[d]).join('، ')}` : '';
+  return (h.h24 ? '24 ساعة' : `من ${t12(h.from)} إلى ${t12(h.to)}`) + off;
+}
+const safeUrl = (u) => (/^https:\/\/[^\s"'<>]+$/.test(u || '') ? u : '');
 function branchCards() {
   if (!S.branches.length) return '<p class="muted">لا تتوفر حالة الفروع الآن</p>';
-  return S.branches.map((b) => `<div class="branch">
-    <div style="display:flex;justify-content:space-between;align-items:center"><strong>🏢 ${esc(b.name)}</strong>
+  return S.branches.map((b) => {
+    const tags = b.tags || [], hrs = hoursText(b.hours), maps = safeUrl(b.maps);
+    const who = !b.staffed ? '' : tags.length ? tags.map((t) => `<span class="chip ok">${/صيدل/.test(t) ? (/دكتورة/.test(t) ? '👩‍⚕️' : '👨‍⚕️') : /تغذية/.test(t) ? '🥗' : /البشرة|الشعر/.test(t) ? '✨' : '✅'} ${esc(t)}</span>`).join('')
+      : `${b.pharmacist ? '<span class="chip ok">👨‍⚕️ صيدلي متاح</span>' : ''}${b.female_pharmacist ? '<span class="chip ok">👩‍⚕️ صيدلانية متاحة</span>' : ''}`;
+    return `<div class="branch">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>🏢 ${esc(b.name)}</strong>
       <span class="chip ${b.open ? 'ok' : 'no'}"><span class="dot" style="background:${b.open ? '#16a34a' : '#94a3b8'}"></span>${b.open ? 'مفتوح الآن' : 'مغلق الآن'}</span></div>
-    ${b.open ? `<div style="margin-top:6px">${b.pharmacist ? '<span class="chip ok">👨‍⚕️ صيدلي متاح</span>' : ''}${b.female_pharmacist ? '<span class="chip ok">👩‍⚕️ صيدلانية متاحة</span>' : ''}${b.delivery ? '<span class="chip ok">🛵 التوصيل متاح</span>' : ''}</div>` : ''}
+    ${hrs ? `<div class="small" style="margin-top:4px">🕘 ${esc(hrs)}</div>` : ''}
+    ${b.address ? `<div class="small" style="margin-top:2px">📍 ${esc(b.address)}</div>` : ''}
+    ${who || b.delivery ? `<div style="margin-top:6px">${who}${b.delivery ? '<span class="chip ok">🛵 التوصيل متاح</span>' : ''}</div>` : ''}
     ${(b.services || []).length ? `<div style="margin-top:4px">${b.services.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>` : ''}
-    ${b.whatsapp || b.phone ? `<div class="row" style="margin-top:10px">${b.whatsapp ? `<a class="btn wa sm" href="${waLink(b.whatsapp, 'مرحباً صيدليات الكريم، عندي استفسار')}" target="_blank" rel="noopener">💬 واتساب</a>` : ''}${b.phone ? `<a class="btn ghost sm" href="tel:${esc(en(b.phone))}">📞 اتصال</a>` : ''}</div>` : ''}
-  </div>`).join('') + '<p class="small">الحالة تتحدث تلقائياً من الصيدلية — للتأكد يمكنك الاتصال بالفرع.</p>';
+    ${b.whatsapp || b.phone || maps ? `<div class="row" style="margin-top:10px">${b.whatsapp ? `<a class="btn wa sm" href="${waLink(b.whatsapp, 'مرحباً صيدليات الكريم، عندي استفسار')}" target="_blank" rel="noopener">💬 واتساب</a>` : ''}${b.phone ? `<a class="btn ghost sm" href="tel:${esc(en(b.phone))}">📞 اتصال</a>` : ''}${maps ? `<a class="btn ghost sm" href="${esc(maps)}" target="_blank" rel="noopener">🗺️ الموقع</a>` : ''}</div>` : ''}
+  </div>`;
+  }).join('') + '<p class="small">«المتاح الآن» يتحدث تلقائياً من الصيدلية — للتأكد يمكنك الاتصال بالفرع.</p>';
 }
 
 function authScreen() {
   const login = S.auth === 'login';
   return `${header()}
-  <div class="card"><h2>🏢 حالة فروعنا الآن</h2>${branchCards()}</div>
+  <div class="card"><h2>🏢 فروعنا الآن</h2><div id="branch-cards">${branchCards()}</div></div>
   <div class="card">
     <div class="tabs"><button class="${login ? 'on' : ''}" data-auth="login">تسجيل الدخول</button><button class="${login ? '' : 'on'}" data-auth="signup">حساب جديد</button></div>
     ${login ? `
@@ -119,7 +136,7 @@ function authScreen() {
       <label>كلمة المرور (6 أحرف أو أرقام على الأقل)</label><input id="s-pass" type="password" autocomplete="new-password">
       <div class="row"><div><label>العمر</label><input id="s-age" type="number" min="1" max="120"></div>
         <div><label>النوع</label><select id="s-gender"><option value="">—</option><option>ذكر</option><option>أنثى</option></select></div></div>
-      <label>الفرع الأقرب لك</label><select id="s-branch">${S.branches.map((b) => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}</select>
+      <label>الفرع الأقرب لك</label><select id="s-branch">${S.branches.map((b) => `<option value="${esc(b.id)}">${esc(b.name)}${b.address ? ' — ' + esc(b.address) : ''}</option>`).join('')}</select>
       <label>أمراض مزمنة أو حالات صحية (اختياري)</label><input id="s-cond" placeholder="مثال: سكر، ضغط">
       <label>الأدوية التي تستخدمها (اختياري)</label><textarea id="s-meds" placeholder="مثال: جلوكوفاج 1000 مرتين يومياً"></textarea>
       <label>حساسية من أدوية (اختياري)</label><input id="s-all" placeholder="مثال: بنسلين">
@@ -133,7 +150,7 @@ function homeTab() {
   return `${header()}
   ${c.code && !c.used ? `<div class="card coupon"><div style="font-weight:800">🎁 كوبون خصم 5% على طلبك القادم</div><div class="code">${esc(c.code)}</div><div style="font-size:12px;opacity:.9">بحد أقصى 50 ج.م — مرة واحدة. أظهر الكود للصيدلي عند الدفع.</div></div>` : ''}
   ${m.verified ? '' : `<div class="card" style="border-color:#fde68a;background:#fffbeb"><strong>📍 خطوة أخيرة عند زيارتك القادمة</strong><p class="muted">قل للصيدلي إن عندك حساب في التطبيق، ليؤكّده (10 ثوانٍ). بعدها ترى ملف متابعتك الكامل في الصيدلية.</p></div>`}
-  <div class="card"><h2>🏢 حالة فروعنا الآن</h2>${branchCards()}</div>
+  <div class="card"><h2>🏢 فروعنا الآن</h2><div id="branch-cards">${branchCards()}</div></div>
   <button class="btn" data-go="order">🛍️ اطلب علاجك الآن</button>`;
 }
 
