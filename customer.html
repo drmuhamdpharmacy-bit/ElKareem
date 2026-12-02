@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>صيدليات الكريم — حسابي</title>
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="manifest" href="customer.webmanifest">
+<meta name="theme-color" content="#0E6B30">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="الكريم">
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--green:#0E6B30;--green2:#15803d;--sky:#038DD6;--bg:#f4f7f5;--card:#fff;--text:#14261b;--text2:#56655b;--text3:#8a978e;--border:#e1e8e3;--danger:#dc2626;--gold:#b7791f}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Tajawal',sans-serif;background:var(--bg);color:var(--text);font-size:15px;line-height:1.6;min-height:100vh}
+.wrap{max-width:520px;margin:0 auto;padding:16px 14px 90px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
+.top img{width:44px;height:44px;border-radius:12px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;color:var(--green)}
+.card{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:16px;margin-bottom:14px;box-shadow:0 2px 10px rgba(14,107,48,.05)}
+h2{font-size:18px;margin-bottom:10px}h3{font-size:16px;margin-bottom:8px}
+label{display:block;font-size:13px;font-weight:700;color:var(--text2);margin:10px 0 4px}
+input,select,textarea{width:100%;border:1px solid var(--border);border-radius:10px;padding:11px 12px;font-family:inherit;font-size:15px;background:#fbfcfb;color:var(--text)}
+textarea{min-height:80px;resize:vertical}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:none;border-radius:12px;padding:12px 16px;font-family:inherit;font-weight:800;font-size:15px;cursor:pointer;text-decoration:none;background:var(--green);color:#fff;width:100%}
+.btn.ghost{background:#fff;color:var(--green);border:1.5px solid var(--green)}
+.btn.sky{background:var(--sky)}.btn.wa{background:#25D366}.btn.sm{padding:8px 12px;font-size:13px;width:auto}
+.btn:disabled{opacity:.6}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.tabs{display:flex;background:#e8efea;border-radius:12px;padding:4px;margin-bottom:12px}
+.tabs button{flex:1;border:none;background:none;padding:10px;border-radius:10px;font-family:inherit;font-weight:800;font-size:14px;color:var(--text2);cursor:pointer}
+.tabs button.on{background:#fff;color:var(--green);box-shadow:0 1px 4px rgba(0,0,0,.08)}
+.chip{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px;background:#eef3ef;color:var(--text2);margin:2px}
+.chip.ok{background:#dcfce7;color:#15803d}.chip.no{background:#f1f5f9;color:#94a3b8}.chip.warn{background:#fef3c7;color:var(--gold)}.chip.bad{background:#fee2e2;color:var(--danger)}
+.coupon{background:linear-gradient(135deg,var(--green),var(--sky));color:#fff;border:none}
+.coupon .code{font-size:26px;font-weight:800;letter-spacing:3px;direction:ltr;text-align:center;background:rgba(255,255,255,.15);border-radius:10px;padding:8px;margin:8px 0}
+.nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--border);display:flex;justify-content:space-around;padding:6px 0 calc(6px + env(safe-area-inset-bottom));z-index:10}
+.nav button{border:none;background:none;font-family:inherit;font-size:11px;font-weight:700;color:var(--text3);display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer;padding:4px 10px}
+.nav button span{font-size:20px}.nav button.on{color:var(--green)}
+.toast{position:fixed;top:14px;left:50%;transform:translateX(-50%);background:#14261b;color:#fff;padding:10px 16px;border-radius:12px;font-weight:700;z-index:50;max-width:90vw;text-align:center}
+.toast.err{background:var(--danger)}
+.muted{color:var(--text2);font-size:13px}.small{font-size:12px;color:var(--text3)}
+.branch{border:1px solid var(--border);border-radius:14px;padding:12px;margin-bottom:10px}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+.consent{display:flex;gap:8px;align-items:flex-start;font-size:13px;background:#f6faf7;border:1px solid var(--border);border-radius:10px;padding:10px;margin-top:12px}
+.consent input{width:auto;margin-top:4px}
+details summary{cursor:pointer;color:var(--sky);font-weight:700;font-size:13px}
+.order{border-bottom:1px solid var(--border);padding:10px 0}.order:last-child{border:none}
+</style>
+</head>
+<body>
+<div class="wrap" id="app">⏳</div>
+<script>
+// ════════════════════════════════════════════════════════════════════
+//  صيدليات الكريم — تطبيق العملاء
+//  Customers sign in with phone + password (no Supabase account): every action goes through the
+//  cust_* database functions with a session token kept on this device. See supabase-customers.sql.
+// ════════════════════════════════════════════════════════════════════
+const SUPABASE_URL = 'https://hxckdhdwafdxjntuohlw.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_jQBQuv-pIhHqEDHw7DbL4Q_EPcYvsSO';
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {auth: {persistSession: false, autoRefreshToken: false}});
+const TK = 'ek_cust_token';
+const S = {token: localStorage.getItem(TK), me: null, branches: [], tab: 'home', auth: 'login', img: null, busy: false};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const en = (s) => String(s || '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+const waLink = (num, text) => { const d = en(num).replace(/\D/g, ''); return `https://wa.me/${d.startsWith('0') ? '2' + d : d}?text=${encodeURIComponent(text)}`; };
+const ERR = {bad_phone: 'رقم الموبايل غير صحيح — مثال: 01012345678', weak_password: 'كلمة المرور 6 أحرف أو أرقام على الأقل', bad_name: 'اكتب اسمك',
+  consent_required: 'يجب الموافقة على استخدام بياناتك للتسجيل', phone_taken: 'هذا الرقم مسجّل بالفعل — سجّل الدخول', wrong_login: 'رقم الموبايل أو كلمة المرور غير صحيحة',
+  locked: 'محاولات كثيرة خاطئة — حاول بعد 15 دقيقة، أو اطلب من الصيدلية كلمة مرور جديدة', not_signed_in: 'انتهت الجلسة — سجّل الدخول مرة أخرى',
+  empty_order: 'اكتب طلبك أو أرفق صورة الروشتة', too_many: 'طلبات كثيرة خلال ساعة — حاول لاحقاً أو تواصل مع الفرع', bad_image: 'الصورة غير صالحة', bad_branch: 'اختر الفرع'};
+const errMsg = (e) => { const m = String((e && e.message) || e); for (const k in ERR) if (m.includes(k)) return ERR[k]; return /fetch|network/i.test(m) ? 'لا يوجد اتصال بالإنترنت' : m; };
+function toast(msg, err) { document.querySelectorAll('.toast').forEach((t) => t.remove()); const t = document.createElement('div'); t.className = 'toast' + (err ? ' err' : ''); t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 3500); }
+async function rpc(fn, args) { const {data, error} = await sb.rpc(fn, args); if (error) throw error; if (data && data.error) throw new Error(data.error); return data; }
+
+// ---------------------------------------------------------------- data
+async function loadBranches() { try { S.branches = await rpc('cust_branch_status') || []; } catch { S.branches = []; } }
+async function loadMe() {
+  if (!S.token) { S.me = null; return; }
+  try { S.me = await rpc('cust_me', {p_token: S.token}); }
+  catch (e) { if (/not_signed_in/.test(e.message)) { localStorage.removeItem(TK); S.token = null; S.me = null; } else toast(errMsg(e), true); }
+}
+async function start() { await Promise.all([loadBranches(), loadMe()]); render(); setInterval(async () => { await loadBranches(); if (S.tab === 'home' && !S.busy) render(); }, 60000); }
+
+// ---------------------------------------------------------------- screens
+const brName = (id) => (S.branches.find((b) => b.id === id) || {}).name || '';
+function header() {
+  return `<div class="top"><div class="brand"><img src="icon-192.png" alt=""><div>صيدليات الكريم<div class="small" style="font-weight:500">${S.me ? 'أهلاً ' + esc(S.me.name.split(' ')[0]) : 'صيدليتك في جيبك'}</div></div></div></div>`;
+}
+function branchCards() {
+  if (!S.branches.length) return '<p class="muted">لا تتوفر حالة الفروع الآن</p>';
+  return S.branches.map((b) => `<div class="branch">
+    <div style="display:flex;justify-content:space-between;align-items:center"><strong>🏢 ${esc(b.name)}</strong>
+      <span class="chip ${b.open ? 'ok' : 'no'}"><span class="dot" style="background:${b.open ? '#16a34a' : '#94a3b8'}"></span>${b.open ? 'مفتوح الآن' : 'مغلق الآن'}</span></div>
+    ${b.open ? `<div style="margin-top:6px">${b.pharmacist ? '<span class="chip ok">👨‍⚕️ صيدلي متاح</span>' : ''}${b.female_pharmacist ? '<span class="chip ok">👩‍⚕️ صيدلانية متاحة</span>' : ''}${b.delivery ? '<span class="chip ok">🛵 التوصيل متاح</span>' : ''}</div>` : ''}
+    ${(b.services || []).length ? `<div style="margin-top:4px">${b.services.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>` : ''}
+    ${b.whatsapp || b.phone ? `<div class="row" style="margin-top:10px">${b.whatsapp ? `<a class="btn wa sm" href="${waLink(b.whatsapp, 'مرحباً صيدليات الكريم، عندي استفسار')}" target="_blank" rel="noopener">💬 واتساب</a>` : ''}${b.phone ? `<a class="btn ghost sm" href="tel:${esc(en(b.phone))}">📞 اتصال</a>` : ''}</div>` : ''}
+  </div>`).join('') + '<p class="small">الحالة تتحدث تلقائياً من الصيدلية — للتأكد يمكنك الاتصال بالفرع.</p>';
+}
+
+function authScreen() {
+  const login = S.auth === 'login';
+  return `${header()}
+  <div class="card"><h2>🏢 حالة فروعنا الآن</h2>${branchCards()}</div>
+  <div class="card">
+    <div class="tabs"><button class="${login ? 'on' : ''}" data-auth="login">تسجيل الدخول</button><button class="${login ? '' : 'on'}" data-auth="signup">حساب جديد</button></div>
+    ${login ? `
+      <label>رقم الموبايل</label><input id="l-phone" type="tel" dir="ltr" placeholder="01xxxxxxxxx" autocomplete="username">
+      <label>كلمة المرور</label><input id="l-pass" type="password" autocomplete="current-password">
+      <button class="btn" id="l-go" style="margin-top:14px">دخول</button>
+      <p class="small" style="margin-top:8px">نسيت كلمة المرور؟ اتصل بالفرع أو زُرنا، ويعطيك الصيدلي كلمة مرور جديدة.</p>`
+    : `
+      <p class="muted" style="margin-bottom:4px">🎁 سجّل الآن واحصل على <strong>خصم 5%</strong> على طلبك القادم (بحد أقصى 50 ج.م).</p>
+      <label>الاسم بالكامل</label><input id="s-name" autocomplete="name">
+      <label>رقم الموبايل (سيكون اسم الدخول)</label><input id="s-phone" type="tel" dir="ltr" placeholder="01xxxxxxxxx" autocomplete="username">
+      <label>كلمة المرور (6 أحرف أو أرقام على الأقل)</label><input id="s-pass" type="password" autocomplete="new-password">
+      <div class="row"><div><label>العمر</label><input id="s-age" type="number" min="1" max="120"></div>
+        <div><label>النوع</label><select id="s-gender"><option value="">—</option><option>ذكر</option><option>أنثى</option></select></div></div>
+      <label>الفرع الأقرب لك</label><select id="s-branch">${S.branches.map((b) => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('')}</select>
+      <label>أمراض مزمنة أو حالات صحية (اختياري)</label><input id="s-cond" placeholder="مثال: سكر، ضغط">
+      <label>الأدوية التي تستخدمها (اختياري)</label><textarea id="s-meds" placeholder="مثال: جلوكوفاج 1000 مرتين يومياً"></textarea>
+      <label>حساسية من أدوية (اختياري)</label><input id="s-all" placeholder="مثال: بنسلين">
+      <div class="consent"><input type="checkbox" id="s-consent"><label for="s-consent" style="margin:0;font-weight:500;color:var(--text)">أوافق على أن تحفظ صيدليات الكريم بياناتي الشخصية والصحية وتستخدمها <strong>فقط</strong> لخدمتي (صرف الأدوية، المتابعة والتذكير). <details><summary>سياسة الخصوصية</summary><div class="small" style="margin-top:6px">• بياناتك محفوظة بشكل آمن، ولا يراها إلا صيادلة وموظفو صيدليات الكريم عند خدمتك.<br>• لا نشارك بياناتك مع أي جهة أخرى، ولا نستخدمها في إعلانات.<br>• يمكنك تعديل بياناتك أو <strong>حذف حسابك نهائياً</strong> في أي وقت من «ملفي».<br>• المعلومات الطبية التي تكتبها يراجعها الصيدلي، والتطبيق لا يغني عن استشارة الطبيب.</div></details></label></div>
+      <button class="btn" id="s-go" style="margin-top:14px">إنشاء الحساب</button>`}
+  </div>`;
+}
+
+function homeTab() {
+  const m = S.me, c = m.coupon || {};
+  return `${header()}
+  ${c.code && !c.used ? `<div class="card coupon"><div style="font-weight:800">🎁 كوبون خصم 5% على طلبك القادم</div><div class="code">${esc(c.code)}</div><div style="font-size:12px;opacity:.9">بحد أقصى 50 ج.م — مرة واحدة. أظهر الكود للصيدلي عند الدفع.</div></div>` : ''}
+  ${m.verified ? '' : `<div class="card" style="border-color:#fde68a;background:#fffbeb"><strong>📍 خطوة أخيرة عند زيارتك القادمة</strong><p class="muted">قل للصيدلي إن عندك حساب في التطبيق، ليؤكّده (10 ثوانٍ). بعدها ترى ملف متابعتك الكامل في الصيدلية.</p></div>`}
+  <div class="card"><h2>🏢 حالة فروعنا الآن</h2>${branchCards()}</div>
+  <button class="btn" data-go="order">🛍️ اطلب علاجك الآن</button>`;
+}
+
+function orderTab() {
+  const m = S.me, def = m.branch && S.branches.some((b) => b.id === m.branch) ? m.branch : (S.branches.find((b) => b.open) || S.branches[0] || {}).id;
+  return `${header()}<div class="card"><h2>🛍️ طلب جديد</h2>
+    <label>الفرع</label><select id="o-branch">${S.branches.map((b) => `<option value="${esc(b.id)}"${b.id === def ? ' selected' : ''}>${esc(b.name)}${b.open ? '' : ' (مغلق الآن)'}</option>`).join('')}</select>
+    <label>نوع الطلب</label><select id="o-kind"><option value="refill">علاجي الشهري</option><option value="prescription">روشتة (صورة)</option><option value="consult">استشارة صيدلي</option><option value="other">طلب آخر</option></select>
+    <label>التفاصيل</label><textarea id="o-details" placeholder="اكتب الأدوية أو الكميات أو سؤالك">${esc(m.medications || '')}</textarea>
+    <label>صورة الروشتة (اختياري)</label>
+    <div class="row"><button class="btn ghost sm" type="button" onclick="$('o-cam').click()">📷 الكاميرا</button><button class="btn ghost sm" type="button" onclick="$('o-gal').click()">🖼️ من المعرض</button></div>
+    <input type="file" id="o-cam" accept="image/*" capture="environment" style="display:none"><input type="file" id="o-gal" accept="image/*" style="display:none">
+    <div id="o-prev" style="margin-top:8px">${S.img ? `<img src="${S.img}" style="max-width:100%;max-height:200px;border-radius:10px"><div class="small">✅ تم إرفاق الصورة <a href="#" id="o-noimg">حذف</a></div>` : ''}</div>
+    <button class="btn" id="o-go" style="margin-top:14px">إرسال الطلب</button>
+    <p class="small" style="margin-top:8px">يستلم طلبك صيدلي موجود في الفرع الآن، ويتواصل معك على واتساب أو تليفون لتأكيد الأسعار والتوصيل.</p></div>`;
+}
+
+const ST = {new: ['تم الإرسال — في انتظار الصيدلي', 'warn'], taken: ['الصيدلي يتابع طلبك', 'ok'], done: ['تم ✓', 'ok'], cancelled: ['ملغي', 'no']};
+const KIND = {refill: 'علاجي الشهري', prescription: 'روشتة', consult: 'استشارة', other: 'طلب'};
+function ordersTab() {
+  const os = S.me.orders || [];
+  return `${header()}<div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><h2>📋 طلباتي</h2><button class="btn ghost sm" id="o-refresh">🔄</button></div>
+    ${os.length ? os.map((o) => `<div class="order"><div style="display:flex;justify-content:space-between;gap:8px"><strong>${KIND[o.kind] || o.kind}</strong><span class="chip ${ST[o.status]?.[1] || ''}">${ST[o.status]?.[0] || o.status}</span></div>
+      <div class="small">${new Date(o.created_at).toLocaleString('ar-EG', {day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'})} · ${esc(brName(o.branch))}${o.taken_by ? ' · مع ' + esc(o.taken_by.split(' ')[0]) : ''}</div>
+      ${o.details ? `<div class="muted" style="white-space:pre-wrap">${esc(o.details)}</div>` : ''}${o.has_image ? '<div class="small">📄 مرفق صورة روشتة</div>' : ''}
+      ${o.status === 'new' ? `<button class="btn ghost sm" style="margin-top:6px" data-cancel="${o.id}">إلغاء الطلب</button>` : ''}</div>`).join('')
+      : '<p class="muted">لا توجد طلبات بعد</p>'}</div>`;
+}
+
+function fileTab() {
+  const m = S.me, f = m.file;
+  return `${header()}
+  ${m.verified && f ? `<div class="card"><h2>🩺 ملفي في الصيدلية</h2>
+     ${(f.plans || []).length ? `<h3 style="font-size:14px">أدويتي المتابَعة</h3>${f.plans.map((p) => `<div class="chip ok" style="margin:3px 0">💊 ${esc(p.title || p.product || '')}${p.refill_days ? ` — كل ${p.refill_days} يوم` : ''}</div>`).join('<br>')}` : '<p class="muted">لا توجد خطة متابعة بعد — اسأل الصيدلي.</p>'}
+     ${f.next ? `<p class="muted" style="margin-top:8px">📅 المتابعة القادمة: ${new Date(f.next).toLocaleDateString('ar-EG', {weekday: 'long', day: 'numeric', month: 'long'})}</p>` : ''}
+     ${f.medical && f.medical.allergies ? `<p style="color:var(--danger);font-weight:700;font-size:13px;margin-top:6px">⚠️ حساسية مسجّلة: ${esc(f.medical.allergies)}</p>` : ''}</div>`
+   : `<div class="card"><h2>🩺 ملفي في الصيدلية</h2><p class="muted">يظهر هنا بعد أن يؤكّد الصيدلي حسابك في زيارتك القادمة.</p></div>`}
+  <div class="card"><h2>👤 بياناتي</h2>
+    <label>الاسم</label><input id="p-name" value="${esc(m.name)}">
+    <div class="row"><div><label>العمر</label><input id="p-age" type="number" value="${esc(m.age || '')}"></div>
+      <div><label>النوع</label><select id="p-gender"><option value="">—</option>${['ذكر', 'أنثى'].map((g) => `<option${m.gender === g ? ' selected' : ''}>${g}</option>`).join('')}</select></div></div>
+    <label>الفرع الأقرب</label><select id="p-branch">${S.branches.map((b) => `<option value="${esc(b.id)}"${b.id === m.branch ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
+    <label>أمراض مزمنة / حالات صحية</label><input id="p-cond" value="${esc(m.conditions || '')}">
+    <label>أدويتي</label><textarea id="p-meds">${esc(m.medications || '')}</textarea>
+    <label>حساسية من أدوية</label><input id="p-all" value="${esc(m.allergies || '')}">
+    <button class="btn" id="p-save" style="margin-top:12px">💾 حفظ</button></div>
+  <div class="card"><h3>🔑 تغيير كلمة المرور</h3>
+    <label>الحالية</label><input id="pw-old" type="password"><label>الجديدة</label><input id="pw-new" type="password">
+    <button class="btn ghost" id="pw-go" style="margin-top:10px">تغيير</button></div>
+  <div class="card"><button class="btn ghost" id="logout">🚪 تسجيل الخروج</button>
+    <details style="margin-top:12px"><summary>حذف حسابي نهائياً</summary><p class="small" style="margin:6px 0">يحذف حسابك وطلباتك من التطبيق. اكتب كلمة المرور للتأكيد.</p>
+      <input id="del-pass" type="password" placeholder="كلمة المرور"><button class="btn" id="del-go" style="background:var(--danger);margin-top:8px">حذف الحساب</button></details></div>`;
+}
+
+function render() {
+  const app = $('app');
+  if (!S.me) { app.innerHTML = authScreen(); bind(); return; }
+  const tabs = [['home', '🏠', 'الرئيسية'], ['order', '🛍️', 'اطلب'], ['orders', '📋', 'طلباتي'], ['file', '👤', 'ملفي']];
+  app.innerHTML = ({home: homeTab, order: orderTab, orders: ordersTab, file: fileTab}[S.tab] || homeTab)() +
+    `<nav class="nav">${tabs.map(([k, i, l]) => `<button class="${S.tab === k ? 'on' : ''}" data-go="${k}"><span>${i}</span>${l}</button>`).join('')}</nav>`;
+  bind();
+}
+
+// ---------------------------------------------------------------- photo (shrunk to max 1400 px, about 0.5–1 MB)
+function readPhoto(file) {
+  if (!file) return;
+  if (file.size > 60 * 1024 * 1024) { toast('الصورة كبيرة جداً', true); return; }
+  const img = new Image(), url = URL.createObjectURL(file);
+  img.onerror = () => { URL.revokeObjectURL(url); toast('تعذّر قراءة الصورة — جرّب «من المعرض»', true); };
+  img.onload = () => {
+    URL.revokeObjectURL(url);
+    const k = Math.min(1, 1400 / Math.max(img.naturalWidth, img.naturalHeight)), w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
+    const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h);
+    S.img = c.toDataURL('image/jpeg', 0.8); render();
+  };
+  img.src = url;
+}
+document.addEventListener('change', (e) => { if (e.target && (e.target.id === 'o-cam' || e.target.id === 'o-gal')) { readPhoto(e.target.files && e.target.files[0]); e.target.value = ''; } });
+
+// ---------------------------------------------------------------- actions
+async function busy(btn, fn) { if (S.busy) return; S.busy = true; const t = btn && btn.textContent; if (btn) { btn.disabled = true; btn.textContent = '⏳ …'; } try { await fn(); } catch (e) { toast(errMsg(e), true); } finally { S.busy = false; if (btn && document.body.contains(btn)) { btn.disabled = false; btn.textContent = t; } } }
+function signedIn(token) { S.token = token; localStorage.setItem(TK, token); }
+function bind() {
+  document.querySelectorAll('[data-auth]').forEach((b) => b.onclick = () => { S.auth = b.dataset.auth; render(); });
+  document.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => { S.tab = b.dataset.go; render(); window.scrollTo(0, 0); });
+  $('l-go')?.addEventListener('click', (e) => busy(e.target, async () => {
+    const r = await rpc('cust_login', {p_phone: en($('l-phone').value), p_password: $('l-pass').value});
+    signedIn(r.token); await loadMe(); S.tab = 'home'; render(); toast('أهلاً بك 👋');
+  }));
+  $('s-go')?.addEventListener('click', (e) => busy(e.target, async () => {
+    if (!$('s-consent').checked) throw new Error('consent_required');
+    const r = await rpc('cust_signup', {p_phone: en($('s-phone').value), p_password: $('s-pass').value, p_name: $('s-name').value, p_age: +en($('s-age').value) || null,
+      p_gender: $('s-gender').value || null, p_branch: $('s-branch').value || null, p_conditions: $('s-cond').value, p_medications: $('s-meds').value, p_allergies: $('s-all').value, p_consent: true});
+    signedIn(r.token); await loadMe(); S.tab = 'home'; render(); toast('تم إنشاء حسابك 🎉 — كوبون الخصم في الصفحة الرئيسية');
+  }));
+  $('o-noimg')?.addEventListener('click', (e) => { e.preventDefault(); S.img = null; render(); });
+  $('o-go')?.addEventListener('click', (e) => busy(e.target, async () => {
+    await rpc('cust_order', {p_token: S.token, p_branch: $('o-branch').value, p_kind: $('o-kind').value, p_details: $('o-details').value, p_image: S.img});
+    S.img = null; await loadMe(); S.tab = 'orders'; render(); toast('تم إرسال طلبك ✓ — سيتواصل معك الصيدلي قريباً');
+  }));
+  $('o-refresh')?.addEventListener('click', async () => { await loadMe(); render(); });
+  document.querySelectorAll('[data-cancel]').forEach((b) => b.onclick = () => { if (confirm('إلغاء الطلب؟')) busy(b, async () => { await rpc('cust_cancel_order', {p_token: S.token, p_id: +b.dataset.cancel}); await loadMe(); render(); }); });
+  $('p-save')?.addEventListener('click', (e) => busy(e.target, async () => {
+    await rpc('cust_update', {p_token: S.token, p_name: $('p-name').value, p_age: +en($('p-age').value) || null, p_gender: $('p-gender').value || null, p_branch: $('p-branch').value,
+      p_conditions: $('p-cond').value, p_medications: $('p-meds').value, p_allergies: $('p-all').value});
+    await loadMe(); render(); toast('تم الحفظ ✓');
+  }));
+  $('pw-go')?.addEventListener('click', (e) => busy(e.target, async () => { await rpc('cust_change_password', {p_token: S.token, p_old: $('pw-old').value, p_new: $('pw-new').value}); $('pw-old').value = $('pw-new').value = ''; toast('تم تغيير كلمة المرور ✓'); }));
+  $('logout')?.addEventListener('click', async () => { try { await rpc('cust_logout', {p_token: S.token}); } catch {} localStorage.removeItem(TK); S.token = null; S.me = null; S.auth = 'login'; render(); });
+  $('del-go')?.addEventListener('click', (e) => { if (!confirm('حذف حسابك نهائياً؟ لا يمكن التراجع.')) return; busy(e.target, async () => { await rpc('cust_delete_account', {p_token: S.token, p_password: $('del-pass').value}); localStorage.removeItem(TK); S.token = null; S.me = null; render(); toast('تم حذف حسابك'); }); });
+}
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+start();
+</script>
+</body>
+</html>

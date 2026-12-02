@@ -182,7 +182,7 @@ function staticFile(res, pathname) {
   if (!file.startsWith(REPO) && !map[name]) return send(res, 403, {});
   if (!existsSync(file) || (!map[name] && /\/finance\/(data|e2e|node_modules)/.test(file))) return send(res, 404, { message: 'not found' });
   let buf = readFileSync(file);
-  if (name === '/index.html') {
+  if (name === '/index.html' || name === '/customer.html') {
     buf = Buffer.from(buf.toString()
       .replace(/https:\/\/cdn\.jsdelivr\.net\/npm\/@supabase\/supabase-js@2/, '/vendor/supabase.js')
       .replace(/const SUPABASE_URL = '[^']+'/, `const SUPABASE_URL = 'http://localhost:${PORT}'`)
