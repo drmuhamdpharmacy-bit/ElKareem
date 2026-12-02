@@ -5,11 +5,14 @@
 //  Server: supabase-customers.sql (staff_cust_* functions). Uses the app's globals.
 // ════════════════════════════════════════════════════════════════════
 const CUST = (() => {
-  const S = {orders: {}, loading: {}, missing: false, found: undefined, coupon: null, timer: null, newCount: 0, zoom: null};
+  const S = {orders: {}, loading: {}, missing: false, found: undefined, coupon: null, timer: null, newCount: 0, zoom: null, findPhone: '', couponCode: '', dirty: false};
   const isStaffRole = () => state.user && ['owner', 'senior', 'employee'].includes(state.user.role);
   const KIND = {refill: '🛍️ علاج شهري', prescription: '📄 روشتة', consult: '💬 استشارة', other: '🛍️ طلب'};
   const STATUS = {new: ['جديد — لم يستلمه أحد', 'badge-red'], taken: ['قيد التنفيذ', 'badge-gold'], done: ['تم', 'badge-green'], cancelled: ['ملغي', 'badge-gray']};
-  const SERVICES = ['قياس ضغط', 'قياس سكر', 'حقن', 'استشارة عناية بالبشرة', 'استشارة تغذية', 'توصيل للمنازل', 'تحاليل سريعة'];
+  const SERVICES = ['قياس ضغط', 'قياس سكر', 'قياس سكر و ضغط', 'قياس ضغط منزلي', 'قياس سكر منزلي', 'حقن', 'حقن منزلية', 'تركيب كانيولا / محاليل',
+    'قياس الوزن والطول', 'قياس نسبة الأكسجين', 'قياس درجة الحرارة', 'غيار على الجروح', 'استشارة صيدلي', 'استشارة عناية بالبشرة والشعر', 'استشارة تغذية',
+    'متابعة الأدوية الشهرية', 'توصيل للمنازل', 'تحاليل سريعة', 'مستلزمات طبية', 'مستلزمات الأم والطفل'];
+  const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
   const waNum = (p) => { const d = String(p || '').replace(/\D/g, ''); return d.startsWith('0') ? '2' + d : d; };
   const ago = (t) => { const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'الآن' : m < 60 ? `منذ ${m} د` : m < 1440 ? `منذ ${Math.round(m / 60)} س` : new Date(t).toLocaleDateString('ar-EG', {day: 'numeric', month: 'short'}); };
   const errText = (e) => {
@@ -22,7 +25,9 @@ const CUST = (() => {
   };
 
   // ---------------------------------------------------------------- data
-  async function load(branch, force) {
+  // the 30-second refresh must not redraw the page while an input is in use (it wiped what was typed)
+  const busyTyping = () => { const a = document.activeElement; return S.dirty || !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && document.getElementById('app')?.contains(a) && !a.closest('.modal')); };
+  async function load(branch, force, quiet) {
     if (!branch || (!force && (S.orders[branch] || S.loading[branch]))) return;
     S.loading[branch] = true;
     const {data, error} = await sb.rpc('staff_cust_orders', {p_branch: branch});
@@ -30,16 +35,16 @@ const CUST = (() => {
     if (error) { if (/does not exist|schema cache/i.test(error.message)) S.missing = true; S.orders[branch] = []; }
     else { S.missing = false; S.orders[branch] = data || []; }
     S.newCount = (S.orders[state.branch] || []).filter((o) => o.status === 'new').length;
-    if (!state.modal) render();
+    if (!state.modal && !(quiet && busyTyping())) render();
   }
   function onLogin() {
     S.orders = {}; S.found = undefined; S.coupon = null;
     if (!isStaffRole()) return;
     load(state.branch, true);
     clearInterval(S.timer);
-    S.timer = setInterval(() => { if (state.user && (state.page === 'cust_orders' || !S.orders[state.branch])) load(state.branch, true); }, 30000);
+    S.timer = setInterval(() => { if (state.user && (state.page === 'cust_orders' || !S.orders[state.branch])) load(state.branch, true, true); }, 30000);
   }
-  function reset() { clearInterval(S.timer); S.timer = null; S.orders = {}; S.found = undefined; S.coupon = null; }
+  function reset() { clearInterval(S.timer); S.timer = null; S.orders = {}; S.found = undefined; S.coupon = null; S.findPhone = S.couponCode = ''; S.dirty = false; }
 
   // ---------------------------------------------------------------- menu
   function nav(groups) {
@@ -99,9 +104,20 @@ const CUST = (() => {
       : cp.used ? `<p style="color:var(--success);font-size:13px;margin-top:6px;font-weight:700">✅ تم تسجيل استخدام كوبون ${esc(cp.name)}</p>`
       : `<div style="margin-top:8px;font-size:13px">✅ كوبون صالح — <strong>${esc(cp.name)}</strong>. طبّق خصم <strong>5% بحد أقصى 50 ج.م</strong> في البرنامج، ثم: <button class="btn btn-primary btn-sm" id="cust-coupon-use">تم استخدام الكوبون</button></div>`;
     return `<div class="card" style="margin-bottom:16px"><h3 style="margin-bottom:10px">🔍 عميل التطبيق — تأكيد الحساب والكوبون</h3>
-      <div class="form-row"><div class="form-group"><label>رقم موبايل العميل</label><div style="display:flex;gap:6px"><input id="cust-find-phone" dir="ltr" placeholder="01xxxxxxxxx"><button class="btn btn-ghost btn-sm" id="cust-find-btn">بحث</button></div></div>
-      <div class="form-group"><label>كود الكوبون</label><div style="display:flex;gap:6px"><input id="cust-coupon-code" dir="ltr" placeholder="EK……" style="text-transform:uppercase"><button class="btn btn-ghost btn-sm" id="cust-coupon-btn">تحقق</button></div></div></div>
+      <div class="form-row"><div class="form-group"><label>رقم موبايل العميل</label><div style="display:flex;gap:6px"><input id="cust-find-phone" type="tel" dir="ltr" placeholder="01xxxxxxxxx" value="${esc(S.findPhone)}" autocomplete="off"><button class="btn btn-ghost btn-sm" id="cust-find-btn">بحث</button></div></div>
+      <div class="form-group"><label>كود الكوبون</label><div style="display:flex;gap:6px"><input id="cust-coupon-code" dir="ltr" placeholder="EK……" style="text-transform:uppercase" value="${esc(S.couponCode)}" autocomplete="off"><button class="btn btn-ghost btn-sm" id="cust-coupon-btn">تحقق</button></div></div></div>
       ${found}${coupon}</div>`;
+  }
+
+  function hoursBox(b) {
+    const h = b.hours || {}, id = esc(b.id);
+    return `<div style="background:var(--bg3);border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:13px"><strong>🕘 مواعيد العمل</strong>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:8px">
+        <label style="display:flex;gap:5px;align-items:center"><input type="checkbox" class="cust-h24" data-id="${id}" style="width:auto"${h.h24 ? ' checked' : ''}> 24 ساعة</label>
+        <label style="display:flex;gap:5px;align-items:center">من <input type="time" class="cust-hfrom" data-id="${id}" value="${esc(h.from || '')}" style="width:120px"></label>
+        <label style="display:flex;gap:5px;align-items:center">إلى <input type="time" class="cust-hto" data-id="${id}" value="${esc(h.to || '')}" style="width:120px"></label></div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:8px"><span style="color:var(--text2)">إجازة الفرع:</span>${DAYS.map((d, i) => `<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" class="cust-hoff" data-id="${id}" value="${i}" style="width:auto"${(h.off || []).includes(i) ? ' checked' : ''}> ${d}</label>`).join('')}</div>
+      <div style="font-size:11px;color:var(--text3);margin-top:6px">مثال بعد منتصف الليل: من 09:00 إلى 02:00. بدون مواعيد: يظهر «مفتوح» فقط عند وجود موظف مسجّل حضور.</div></div>`;
   }
 
   function settingsCard() {
@@ -110,11 +126,15 @@ const CUST = (() => {
     return `<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>⚙️ صفحة العملاء — الإعدادات</h3><button class="btn btn-primary btn-sm" id="cust-settings-save">💾 حفظ</button></div>
       <p style="font-size:13px;margin-bottom:6px">رابط تطبيق العملاء: <a href="${esc(link)}" target="_blank" rel="noopener" dir="ltr">${esc(link)}</a> <button class="btn btn-ghost btn-xs" id="cust-link-copy">نسخ</button></p>
       <div id="cust-qr" style="margin:8px 0"></div>
-      <p style="color:var(--text2);font-size:12px;margin-bottom:10px">تظهر للعميل حالة كل فرع (مفتوح، صيدلي/صيدلانية متاحة، التوصيل) تلقائياً من الحضور — بدون أي أسماء. «صيدلانية متاحة» تعتمد على «الجنس» و«الدور» في بيانات الموظف.</p>
+      <p style="color:var(--text2);font-size:12px;margin-bottom:10px">يرى العميل لكل فرع: مفتوح/مغلق (من مواعيد العمل)، العنوان والخريطة، الخدمات، ومن متاح الآن — من «🏷️ الوسوم» في بيانات كل موظف (مثل «دكتور صيدلي متاح»)، وتظهر فقط أثناء تسجيل حضوره، بدون أي أسماء.</p>
       ${branches.map((b) => `<div class="card-sm" style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center"><strong>${esc(b.name)}</strong>
           <label style="font-size:12px;display:flex;gap:6px;align-items:center"><input type="checkbox" class="cust-pub" data-id="${esc(b.id)}" style="width:auto"${b.public === false ? '' : ' checked'}> يظهر للعملاء</label></div>
         <div class="form-row" style="margin-top:8px"><div class="form-group"><label>واتساب الفرع</label><input class="cust-wa" data-id="${esc(b.id)}" dir="ltr" placeholder="01xxxxxxxxx" value="${esc(b.whatsapp || '')}"></div>
         <div class="form-group"><label>تليفون الفرع</label><input class="cust-tel" data-id="${esc(b.id)}" dir="ltr" value="${esc(b.phone || '')}"></div></div>
+        <div class="form-row"><div class="form-group"><label>📍 العنوان (يظهر للعملاء)</label><input class="cust-addr" data-id="${esc(b.id)}" placeholder="مثال: 12 شارع الجمهورية — بجوار البنك الأهلي" value="${esc(b.address || '')}"></div>
+        <div class="form-group"><label>🗺️ رابط جوجل ماب (اختياري)</label><input class="cust-maps" data-id="${esc(b.id)}" dir="ltr" placeholder="https://maps.app.goo.gl/…" value="${esc(b.maps || '')}">
+          <div style="font-size:11px;color:var(--text3);margin-top:3px">${b.lat ? 'بدون رابط: يُستخدم موقع الفرع المحدد في «الفروع» ✓' : 'لم يُحدد موقع الفرع — الصق رابط الخريطة هنا'}</div></div></div>
+        ${hoursBox(b)}
         <div style="display:flex;gap:10px;flex-wrap:wrap;font-size:13px">${SERVICES.map((sv) => `<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" class="cust-sv" data-id="${esc(b.id)}" value="${esc(sv)}" style="width:auto"${(b.services || []).includes(sv) ? ' checked' : ''}> ${sv}</label>`).join('')}</div></div>`).join('')}
     </div>`;
   }
@@ -151,8 +171,12 @@ const CUST = (() => {
     document.querySelectorAll('[data-cust-cancel]').forEach((b) => b.onclick = () => { if (confirm('إلغاء هذا الطلب؟')) setOrder(b.dataset.custCancel, 'cancelled'); });
     document.querySelectorAll('[data-cust-zoom]').forEach((im) => im.onclick = () => { S.zoom = +im.dataset.custZoom; render(); });
     $('cust-zoom')?.addEventListener('click', () => { S.zoom = null; render(); });
+    const keep = (id, k) => { const i = $(id); if (!i) return; i.addEventListener('input', () => { S[k] = i.value; });
+      i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $(id.replace(/-(phone|code)$/, '-btn'))?.click(); } }); };
+    keep('cust-find-phone', 'findPhone'); keep('cust-coupon-code', 'couponCode');
+    document.querySelectorAll('[class^="cust-"][data-id]').forEach((i) => i.addEventListener('change', () => { S.dirty = true; }));
     $('cust-find-btn')?.addEventListener('click', async () => {
-      const ph = $('cust-find-phone').value.trim(); if (!ph) return;
+      const ph = $('cust-find-phone').value.trim(); S.findPhone = ph; if (!ph) { showToast('اكتب رقم موبايل العميل', 'error'); return; }
       const {data, error} = await sb.rpc('staff_cust_find', {p_phone: ph});
       if (error) { showToast(errText(error), 'error'); return; }
       S.found = data || null; render();
@@ -172,7 +196,7 @@ const CUST = (() => {
       showToast('تم تغيير كلمة المرور ✓');
     });
     $('cust-coupon-btn')?.addEventListener('click', async () => {
-      const code = $('cust-coupon-code').value.trim(); if (!code) return;
+      const code = $('cust-coupon-code').value.trim(); S.couponCode = code; if (!code) { showToast('اكتب كود الكوبون', 'error'); return; }
       const {data, error} = await sb.rpc('staff_cust_coupon', {p_code: code, p_use: false});
       S.coupon = error ? {error: /not_found/.test(error.message) ? 'لا يوجد كوبون بهذا الكود' : errText(error)} : {...data, code};
       render();
@@ -189,14 +213,25 @@ const CUST = (() => {
       try { const q = qrcode(0, 'M'); q.addData(new URL('customer.html', location.href).href); q.make(); qrBox.innerHTML = q.createSvgTag({cellSize: 4, margin: 2}) + '<div style="font-size:11px;color:var(--text3)">اطبع هذا الكود وضعه على الكاشير</div>'; } catch {}
     }
     $('cust-settings-save')?.addEventListener('click', () => {
+      const bad = [], badH = [];
       branches.forEach((b) => {
         const v = (cls) => document.querySelector(`.${cls}[data-id="${b.id}"]`);
         b.whatsapp = (v('cust-wa')?.value || '').replace(/[^0-9+]/g, '');
         b.phone = (v('cust-tel')?.value || '').replace(/[^0-9+]/g, '');
         b.public = !!v('cust-pub')?.checked;
         b.services = [...document.querySelectorAll(`.cust-sv[data-id="${b.id}"]:checked`)].map((x) => x.value);
+        b.address = (v('cust-addr')?.value || '').trim().slice(0, 200);
+        const mp = (v('cust-maps')?.value || '').trim();
+        b.maps = /^https:\/\/[^\s"'<>]+$/.test(mp) ? mp : '';
+        if (mp && !b.maps) bad.push(b.name);
+        const h24 = !!v('cust-h24')?.checked, from = v('cust-hfrom')?.value || '', to = v('cust-hto')?.value || '';
+        const off = [...document.querySelectorAll(`.cust-hoff[data-id="${b.id}"]:checked`)].map((x) => +x.value);
+        b.hours = h24 ? {h24: true, off} : from && to && from !== to ? {from, to, off} : null;
+        if (!h24 && (from || to) && !b.hours) badH.push(b.name);
       });
-      saveAll(); render(); showToast('تم حفظ إعدادات صفحة العملاء ✓');
+      if (bad.length) showToast('رابط الخريطة يجب أن يبدأ بـ https:// — ' + bad.join('، '), 'error');
+      if (badH.length) showToast('اكتب وقت البداية والنهاية لمواعيد: ' + badH.join('، '), 'error');
+      S.dirty = false; saveAll(); render(); showToast('تم حفظ إعدادات صفحة العملاء ✓');
     });
   }
 

@@ -111,25 +111,52 @@ create or replace function public._cust_public(a public.cust_accounts) returns j
     'created_at', a.created_at) $$;
 
 -- ---------------------------------------------------------------- public: branch status (no names)
--- open = someone is checked in now; a (female) pharmacist / delivery = by the employee's job title & gender
+-- working hours of a branch (set by the owner): {"h24": true} or {"from": "09:00", "to": "02:00", "off": [5]}
+-- ("off" = days closed, 0 = Sunday … 6 = Saturday; a "to" before "from" runs past midnight). Cairo time.
+create or replace function public._cust_open_by_hours(h jsonb) returns boolean language plpgsql stable as $$
+declare n timestamp := now() at time zone 'Africa/Cairo'; t time := n::time; f time; e time; d int := extract(dow from n);
+begin
+  if h is null or jsonb_typeof(h) <> 'object' then return null; end if;
+  if coalesce((h ->> 'h24')::boolean, false) then return not coalesce((h -> 'off') @> to_jsonb(d), false); end if;
+  if coalesce(h ->> 'from', '') !~ '^\d\d:\d\d$' or coalesce(h ->> 'to', '') !~ '^\d\d:\d\d$' then return null; end if;
+  f := (h ->> 'from')::time; e := (h ->> 'to')::time;
+  if e > f then return t >= f and t < e and not coalesce((h -> 'off') @> to_jsonb(d), false); end if;
+  -- past midnight: the hours after midnight belong to the day before
+  if t >= f then return not coalesce((h -> 'off') @> to_jsonb(d), false); end if;
+  if t < e then return not coalesce((h -> 'off') @> to_jsonb((d + 6) % 7), false); end if;
+  return false;
+end $$;
+
+-- open = by the working hours (when set), otherwise someone is checked in now.
+-- tags = what the owner gave the employees who are checked in now («دكتور صيدلي متاح» …); never names.
 create or replace function public.cust_branch_status() returns jsonb
  language sql stable security definer set search_path to 'public' as $$
   with br as (
-    select b ->> 'id' id, b ->> 'name' name, b ->> 'whatsapp' whatsapp, b ->> 'phone' phone,
+    select b ->> 'id' id, b ->> 'name' name, b ->> 'whatsapp' whatsapp, b ->> 'phone' phone, b ->> 'address' address,
+           nullif(b ->> 'maps', '') maps, b ->> 'lat' lat, b ->> 'lng' lng, b -> 'hours' hours,
            coalesce(b -> 'services', '[]'::jsonb) services, coalesce((b ->> 'public')::boolean, true) pub
       from public.app_store s, jsonb_array_elements(s.data) b
      where s.id = 'branches' and jsonb_typeof(s.data) = 'array'),
   last_ev as (   -- each employee's latest check-in / check-out in the last 16 hours
     select distinct on (c.emp_id) c.emp_id, c.branch, c.kind
       from public.checkins c where c.at > now() - interval '16 hours' order by c.emp_id, c.at desc, c.id desc),
+  emps as (      -- every employee record (one per id; an employee of two branches may be listed in either)
+    select distinct on (e ->> 'id') e ->> 'id' id, e
+      from public.app_store se cross join jsonb_array_elements(se.data) e
+     where se.id like '%/employees' and jsonb_typeof(se.data) = 'array'
+     order by e ->> 'id', (e -> 'tags') is null),
   here as (
-    select l.branch, e ->> 'role' job, e ->> 'gender' gender, e ->> 'shift' shift
-      from last_ev l join public.app_store se on se.id = l.branch || '/employees' and jsonb_typeof(se.data) = 'array'
-      cross join jsonb_array_elements(se.data) e
-     where l.kind = 'in' and e ->> 'id' = l.emp_id)
+    select l.branch, e.e ->> 'role' job, e.e ->> 'gender' gender, e.e ->> 'shift' shift, coalesce(e.e -> 'tags', '[]'::jsonb) tags
+      from last_ev l join emps e on e.id = l.emp_id
+     where l.kind = 'in')
   select coalesce(jsonb_agg(jsonb_build_object(
            'id', br.id, 'name', br.name, 'whatsapp', br.whatsapp, 'phone', br.phone, 'services', br.services,
-           'open', exists (select 1 from here h where h.branch = br.id),
+           'address', br.address, 'hours', br.hours,
+           'maps', coalesce(br.maps, case when br.lat ~ '^-?[0-9.]+$' and br.lng ~ '^-?[0-9.]+$'
+                                          then 'https://www.google.com/maps?q=' || br.lat || ',' || br.lng end),
+           'staffed', exists (select 1 from here h where h.branch = br.id),
+           'open', coalesce(public._cust_open_by_hours(br.hours), exists (select 1 from here h where h.branch = br.id)),
+           'tags', coalesce((select jsonb_agg(distinct t) from here h, jsonb_array_elements_text(h.tags) t where h.branch = br.id), '[]'::jsonb),
            'pharmacist', exists (select 1 from here h where h.branch = br.id and h.job ~* 'صيدل|pharm'),
            'female_pharmacist', exists (select 1 from here h where h.branch = br.id and h.job ~* 'صيدل|pharm' and h.gender = 'أنثى'),
            'delivery', exists (select 1 from here h where h.branch = br.id and (h.job ~* 'توصيل|deliver|دليفري' or h.shift = 'توصيل'))
@@ -156,6 +183,11 @@ begin
           case when p_gender in ('ذكر', 'أنثى') then p_gender end, p_branch,
           left(p_conditions, 1000), left(p_medications, 1500), left(p_allergies, 500), now(), v_code)
   returning id into v_id;
+  -- a customer already in «قائمة العملاء» with this number: link the file now (the customer sees it only after
+  -- an employee confirms the account in the branch — anyone could type someone else's number)
+  update public.cust_accounts set crm_customer = (select c.id from public.crm_customers c
+           where c.phone_norm = v_phone and not c.archived and c.merged_into is null order by c.id limit 1)
+   where id = v_id;
   insert into public.cust_log (account_id, action, details) values (v_id, 'signup', 'consent given');
   return jsonb_build_object('token', public._cust_new_token(v_id));
 end $$;
@@ -319,7 +351,8 @@ begin
   insert into public.cust_log (account_id, action, by_user, by_name) values (a.id, 'viewed', me.id, me.name);
   return public._cust_public(a) || jsonb_build_object('verified_by', a.verified_by, 'verified_at', a.verified_at,
     'crm_match', (select jsonb_build_object('id', c.id, 'name', c.name) from public.crm_customers c
-                   where c.phone_norm = a.phone and not c.archived and c.merged_into is null order by c.id limit 1));
+                   where (c.id = a.crm_customer or c.phone_norm = a.phone) and not c.archived and c.merged_into is null
+                   order by c.id = a.crm_customer desc nulls last, c.id limit 1));
 end $$;
 
 -- «✅ تأكيد الحساب»: the employee checked the customer in person; link (or create) the follow-up file
@@ -329,7 +362,10 @@ declare me public.profiles := public._cust_staff(); a public.cust_accounts; v_cr
 begin
   select * into a from public.cust_accounts where id = p_account for update;
   if a.id is null then raise exception 'not_found'; end if;
-  select c.id into v_crm from public.crm_customers c where c.phone_norm = a.phone and not c.archived and c.merged_into is null order by c.id limit 1;
+  select c.id into v_crm from public.crm_customers c where c.id = a.crm_customer and not c.archived and c.merged_into is null;
+  if v_crm is null then
+    select c.id into v_crm from public.crm_customers c where c.phone_norm = a.phone and not c.archived and c.merged_into is null order by c.id limit 1;
+  end if;
   if v_crm is null then
     insert into public.crm_customers (name, phone, gender, primary_branch, branches, created_by)
     values (a.name, a.phone, a.gender, coalesce(a.branch, me.branch), array[coalesce(a.branch, me.branch)], me.name || ' (تطبيق العملاء)')
@@ -392,6 +428,11 @@ do $$ begin
   perform cron.unschedule(jobid) from cron.job where jobname = 'elkareem-customers';
   perform cron.schedule('elkareem-customers', '* * * * *', 'select public._cust_tick()');
 exception when others then raise notice 'pg_cron not available: %', sqlerrm; end $$;
+
+-- accounts made before this update: link the follow-up file with the same number
+update public.cust_accounts a set crm_customer = (select c.id from public.crm_customers c
+         where c.phone_norm = a.phone and not c.archived and c.merged_into is null order by c.id limit 1)
+ where a.crm_customer is null;
 
 -- ---------------------------------------------------------------- permissions
 do $$ declare fn text; begin
