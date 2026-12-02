@@ -1,0 +1,204 @@
+// ════════════════════════════════════════════════════════════════════
+//  صيدليات الكريم — «طلبات العملاء» (staff side of the customer app, customer.html)
+//  Orders from customers → everyone checked in at the branch («أنا هتابعه»), account check at the
+//  counter («تأكيد الحساب»), the 5% coupon, new password, and (owner) the customer page settings.
+//  Server: supabase-customers.sql (staff_cust_* functions). Uses the app's globals.
+// ════════════════════════════════════════════════════════════════════
+const CUST = (() => {
+  const S = {orders: {}, loading: {}, missing: false, found: undefined, coupon: null, timer: null, newCount: 0, zoom: null};
+  const isStaffRole = () => state.user && ['owner', 'senior', 'employee'].includes(state.user.role);
+  const KIND = {refill: '🛍️ علاج شهري', prescription: '📄 روشتة', consult: '💬 استشارة', other: '🛍️ طلب'};
+  const STATUS = {new: ['جديد — لم يستلمه أحد', 'badge-red'], taken: ['قيد التنفيذ', 'badge-gold'], done: ['تم', 'badge-green'], cancelled: ['ملغي', 'badge-gray']};
+  const SERVICES = ['قياس ضغط', 'قياس سكر', 'حقن', 'استشارة عناية بالبشرة', 'استشارة تغذية', 'توصيل للمنازل', 'تحاليل سريعة'];
+  const waNum = (p) => { const d = String(p || '').replace(/\D/g, ''); return d.startsWith('0') ? '2' + d : d; };
+  const ago = (t) => { const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'الآن' : m < 60 ? `منذ ${m} د` : m < 1440 ? `منذ ${Math.round(m / 60)} س` : new Date(t).toLocaleDateString('ar-EG', {day: 'numeric', month: 'short'}); };
+  const errText = (e) => {
+    const m = String((e && e.message) || e);
+    if (/not_allowed/.test(m)) return 'غير مسموح لك بهذا الإجراء';
+    if (/not_found/.test(m)) return 'غير موجود';
+    if (/weak_password/.test(m)) return 'كلمة المرور 6 أحرف أو أرقام على الأقل';
+    if (/function .* does not exist|schema cache/i.test(m)) return 'شغّل ملف supabase-customers.sql في Supabase أولاً';
+    return m;
+  };
+
+  // ---------------------------------------------------------------- data
+  async function load(branch, force) {
+    if (!branch || (!force && (S.orders[branch] || S.loading[branch]))) return;
+    S.loading[branch] = true;
+    const {data, error} = await sb.rpc('staff_cust_orders', {p_branch: branch});
+    S.loading[branch] = false;
+    if (error) { if (/does not exist|schema cache/i.test(error.message)) S.missing = true; S.orders[branch] = []; }
+    else { S.missing = false; S.orders[branch] = data || []; }
+    S.newCount = (S.orders[state.branch] || []).filter((o) => o.status === 'new').length;
+    if (!state.modal) render();
+  }
+  function onLogin() {
+    S.orders = {}; S.found = undefined; S.coupon = null;
+    if (!isStaffRole()) return;
+    load(state.branch, true);
+    clearInterval(S.timer);
+    S.timer = setInterval(() => { if (state.user && (state.page === 'cust_orders' || !S.orders[state.branch])) load(state.branch, true); }, 30000);
+  }
+  function reset() { clearInterval(S.timer); S.timer = null; S.orders = {}; S.found = undefined; S.coupon = null; }
+
+  // ---------------------------------------------------------------- menu
+  function nav(groups) {
+    if (!isStaffRole()) return groups;
+    const item = {id: 'cust_orders', icon: '🛍️', label: 'طلبات العملاء', badge: S.newCount || ''};
+    const g = groups.find((x) => x.group === 'متابعة العملاء');
+    if (g) g.items.unshift(item); else groups.unshift({group: 'العملاء', items: [item]});
+    return groups;
+  }
+  const label = (p) => (p === 'cust_orders' ? '🛍️ طلبات العملاء' : '');
+
+  // ---------------------------------------------------------------- page
+  function orderCard(o) {
+    const c = o.customer || {}, st = STATUS[o.status] || [o.status, 'badge-gray'];
+    const wa = `https://wa.me/${waNum(c.phone)}?text=${encodeURIComponent(`أهلاً ${c.name}، معك صيدليات الكريم بخصوص طلبك: ${o.details || ''}`)}`;
+    return `<div class="card-sm" style="margin-bottom:12px;${o.status === 'new' ? 'border-color:var(--danger);box-shadow:0 0 0 2px rgba(220,38,38,.12)' : ''}">
+      <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-start">
+        <div style="flex:1;min-width:220px">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><strong style="font-size:15px">${esc(c.name || '')}</strong>
+            ${c.verified ? '<span class="badge badge-green">✅ حساب مؤكَّد</span>' : '<span class="badge badge-gray">لم يُؤكَّد بعد</span>'}
+            <span class="badge ${st[1]}">${st[0]}</span><span class="badge badge-blue">${KIND[o.kind] || o.kind}</span></div>
+          <div style="font-size:12px;color:var(--text2);margin-top:4px" dir="ltr" class="ltr-left">${esc(c.phone || '')}</div>
+          <div style="font-size:12px;color:var(--text2);margin-top:2px">${[c.age ? c.age + ' سنة' : '', c.gender || ''].filter(Boolean).join(' · ')} · ${ago(o.created_at)}</div>
+          ${c.allergies ? `<div style="font-size:12px;color:var(--danger);font-weight:800;margin-top:6px">⚠️ حساسية: ${esc(c.allergies)}</div>` : ''}
+          ${c.conditions ? `<div style="font-size:12px;margin-top:4px"><strong>الحالات:</strong> ${esc(c.conditions)}</div>` : ''}
+          ${c.medications ? `<div style="font-size:12px;margin-top:2px"><strong>الأدوية:</strong> ${esc(c.medications)}</div>` : ''}
+          ${o.details ? `<div style="background:var(--bg3);border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px;white-space:pre-wrap">${esc(o.details)}</div>` : ''}
+          ${o.image ? `<img src="${safeImg(o.image)}" data-cust-zoom="${o.id}" style="max-width:220px;max-height:160px;border-radius:8px;margin-top:8px;cursor:zoom-in;border:1px solid var(--border)" alt="روشتة">` : ''}
+          ${o.taken_by ? `<div style="font-size:11px;color:var(--text3);margin-top:6px">استلمه: ${esc(o.taken_by)}${o.taken_at ? ' · ' + ago(o.taken_at) : ''}</div>` : ''}
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px;align-items:stretch;min-width:150px">
+          ${o.status === 'new' ? `<button class="btn btn-primary btn-sm" data-cust-take="${o.id}">🙋 أنا هتابعه</button>` : ''}
+          ${o.status === 'taken' ? `<button class="btn btn-success btn-sm" data-cust-done="${o.id}">✅ تم</button>` : ''}
+          <a class="btn btn-ghost btn-sm" href="${wa}" target="_blank" rel="noopener">💬 واتساب</a>
+          <a class="btn btn-ghost btn-sm" href="tel:${esc(c.phone || '')}">📞 اتصال</a>
+          ${o.status === 'new' || o.status === 'taken' ? `<button class="btn btn-ghost btn-xs" style="color:var(--danger)" data-cust-cancel="${o.id}">إلغاء الطلب</button>` : ''}
+        </div>
+      </div></div>`;
+  }
+
+  function toolsCard() {
+    const f = S.found, canReset = ['owner', 'senior'].includes(state.user.role);
+    const found = f === undefined ? '' : f === null ? '<p style="color:var(--text3);font-size:13px;margin-top:8px">لا يوجد حساب بهذا الرقم في تطبيق العملاء</p>'
+      : `<div class="card-sm" style="margin-top:10px">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><strong>${esc(f.name)}</strong>${f.verified ? `<span class="badge badge-green">✅ مؤكَّد — ${esc(f.verified_by || '')}</span>` : '<span class="badge badge-gold">لم يُؤكَّد</span>'}</div>
+          <div style="font-size:12px;color:var(--text2);margin-top:4px">${esc(f.phone)} · ${[f.age ? f.age + ' سنة' : '', f.gender || ''].filter(Boolean).join(' · ')}${f.crm_match ? ` · ملف متابعة: ${esc(f.crm_match.name)}` : ' · لا يوجد ملف متابعة بهذا الرقم — سيُنشأ عند التأكيد'}</div>
+          <div style="font-size:12px;margin-top:4px">الكوبون: <strong dir="ltr">${esc(f.coupon?.code || '')}</strong> ${f.coupon?.used ? '<span class="badge badge-gray">مستخدم</span>' : '<span class="badge badge-green">متاح</span>'}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
+            ${f.verified ? '' : `<button class="btn btn-success btn-sm" data-cust-verify="${f.id}">✅ تأكيد الحساب</button>`}
+            ${canReset ? `<button class="btn btn-ghost btn-sm" data-cust-reset="${f.id}">🔑 كلمة مرور جديدة</button>` : ''}
+          </div>
+          ${f.verified ? '' : '<p style="font-size:11px;color:var(--text3);margin-top:6px">قبل التأكيد: تأكد أن العميل الواقف أمامك هو صاحب الاسم والرقم (اسأله عن الاسم الكامل، أو اطلب البطاقة). بعد التأكيد يرى ملف المتابعة الخاص به.</p>'}
+        </div>`;
+    const cp = S.coupon;
+    const coupon = !cp ? '' : cp.error ? `<p style="color:var(--danger);font-size:13px;margin-top:6px">${esc(cp.error)}</p>`
+      : cp.ok === false ? `<p style="color:var(--danger);font-size:13px;margin-top:6px">❌ هذا الكوبون استُخدم بالفعل${cp.used_by ? ' — بواسطة ' + esc(cp.used_by) : ''}${cp.used_at ? ' يوم ' + new Date(cp.used_at).toLocaleDateString('ar-EG') : ''}</p>`
+      : cp.used ? `<p style="color:var(--success);font-size:13px;margin-top:6px;font-weight:700">✅ تم تسجيل استخدام كوبون ${esc(cp.name)}</p>`
+      : `<div style="margin-top:8px;font-size:13px">✅ كوبون صالح — <strong>${esc(cp.name)}</strong>. طبّق خصم <strong>5% بحد أقصى 50 ج.م</strong> في البرنامج، ثم: <button class="btn btn-primary btn-sm" id="cust-coupon-use">تم استخدام الكوبون</button></div>`;
+    return `<div class="card" style="margin-bottom:16px"><h3 style="margin-bottom:10px">🔍 عميل التطبيق — تأكيد الحساب والكوبون</h3>
+      <div class="form-row"><div class="form-group"><label>رقم موبايل العميل</label><div style="display:flex;gap:6px"><input id="cust-find-phone" dir="ltr" placeholder="01xxxxxxxxx"><button class="btn btn-ghost btn-sm" id="cust-find-btn">بحث</button></div></div>
+      <div class="form-group"><label>كود الكوبون</label><div style="display:flex;gap:6px"><input id="cust-coupon-code" dir="ltr" placeholder="EK……" style="text-transform:uppercase"><button class="btn btn-ghost btn-sm" id="cust-coupon-btn">تحقق</button></div></div></div>
+      ${found}${coupon}</div>`;
+  }
+
+  function settingsCard() {
+    if (state.user.role !== 'owner') return '';
+    const link = new URL('customer.html', location.href).href;
+    return `<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>⚙️ صفحة العملاء — الإعدادات</h3><button class="btn btn-primary btn-sm" id="cust-settings-save">💾 حفظ</button></div>
+      <p style="font-size:13px;margin-bottom:6px">رابط تطبيق العملاء: <a href="${esc(link)}" target="_blank" rel="noopener" dir="ltr">${esc(link)}</a> <button class="btn btn-ghost btn-xs" id="cust-link-copy">نسخ</button></p>
+      <div id="cust-qr" style="margin:8px 0"></div>
+      <p style="color:var(--text2);font-size:12px;margin-bottom:10px">تظهر للعميل حالة كل فرع (مفتوح، صيدلي/صيدلانية متاحة، التوصيل) تلقائياً من الحضور — بدون أي أسماء. «صيدلانية متاحة» تعتمد على «الجنس» و«الدور» في بيانات الموظف.</p>
+      ${branches.map((b) => `<div class="card-sm" style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:center"><strong>${esc(b.name)}</strong>
+          <label style="font-size:12px;display:flex;gap:6px;align-items:center"><input type="checkbox" class="cust-pub" data-id="${esc(b.id)}" style="width:auto"${b.public === false ? '' : ' checked'}> يظهر للعملاء</label></div>
+        <div class="form-row" style="margin-top:8px"><div class="form-group"><label>واتساب الفرع</label><input class="cust-wa" data-id="${esc(b.id)}" dir="ltr" placeholder="01xxxxxxxxx" value="${esc(b.whatsapp || '')}"></div>
+        <div class="form-group"><label>تليفون الفرع</label><input class="cust-tel" data-id="${esc(b.id)}" dir="ltr" value="${esc(b.phone || '')}"></div></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;font-size:13px">${SERVICES.map((sv) => `<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" class="cust-sv" data-id="${esc(b.id)}" value="${esc(sv)}" style="width:auto"${(b.services || []).includes(sv) ? ' checked' : ''}> ${sv}</label>`).join('')}</div></div>`).join('')}
+    </div>`;
+  }
+
+  function renderPage(page) {
+    if (page !== 'cust_orders') return '';
+    if (!isStaffRole()) return '<div class="card">غير متاح</div>';
+    load(state.branch, false);
+    const rows = S.orders[state.branch];
+    const list = S.missing ? '<div class="card" style="color:var(--danger)">تطبيق العملاء غير مُفعّل بعد — شغّل ملف <strong>supabase-customers.sql</strong> في Supabase.</div>'
+      : !rows ? loadingHTML : !rows.length ? '<div class="card" style="text-align:center;color:var(--text3);padding:30px">لا توجد طلبات من العملاء</div>'
+      : rows.map(orderCard).join('');
+    const z = S.zoom && (rows || []).find((o) => o.id === S.zoom);
+    return `${settingsCard()}${toolsCard()}
+      <div class="section-header"><h3>🛍️ طلبات العملاء — ${esc(branchName(state.branch))}</h3><button class="btn btn-ghost btn-sm" id="cust-refresh">🔄 تحديث</button></div>
+      ${list}
+      ${z ? `<div id="cust-zoom" style="position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:600;display:flex;align-items:center;justify-content:center;cursor:zoom-out"><img src="${safeImg(z.image)}" style="max-width:95vw;max-height:92vh;border-radius:8px"></div>` : ''}`;
+  }
+
+  // ---------------------------------------------------------------- actions
+  async function setOrder(id, st) {
+    const {data, error} = await sb.rpc('staff_cust_order_set', {p_id: +id, p_status: st});
+    if (error) { showToast(errText(error), 'error'); return; }
+    if (data && data.ok === false) showToast(`استلمه ${data.taken_by || 'زميل'} بالفعل`, 'error');
+    else showToast(st === 'taken' ? 'الطلب معك الآن — تواصل مع العميل ✓' : st === 'done' ? 'تم ✓' : 'تم الإلغاء');
+    await load(state.branch, true);
+  }
+  function bind() {
+    if (state.page !== 'cust_orders') return;
+    const $ = (id) => document.getElementById(id);
+    $('cust-refresh')?.addEventListener('click', () => load(state.branch, true));
+    document.querySelectorAll('[data-cust-take]').forEach((b) => b.onclick = () => setOrder(b.dataset.custTake, 'taken'));
+    document.querySelectorAll('[data-cust-done]').forEach((b) => b.onclick = () => setOrder(b.dataset.custDone, 'done'));
+    document.querySelectorAll('[data-cust-cancel]').forEach((b) => b.onclick = () => { if (confirm('إلغاء هذا الطلب؟')) setOrder(b.dataset.custCancel, 'cancelled'); });
+    document.querySelectorAll('[data-cust-zoom]').forEach((im) => im.onclick = () => { S.zoom = +im.dataset.custZoom; render(); });
+    $('cust-zoom')?.addEventListener('click', () => { S.zoom = null; render(); });
+    $('cust-find-btn')?.addEventListener('click', async () => {
+      const ph = $('cust-find-phone').value.trim(); if (!ph) return;
+      const {data, error} = await sb.rpc('staff_cust_find', {p_phone: ph});
+      if (error) { showToast(errText(error), 'error'); return; }
+      S.found = data || null; render();
+    });
+    document.querySelectorAll('[data-cust-verify]').forEach((b) => b.onclick = async () => {
+      if (!confirm(`تأكيد أن العميل الموجود أمامك هو «${S.found?.name}» صاحب الرقم ${S.found?.phone}؟`)) return;
+      const {error} = await sb.rpc('staff_cust_verify', {p_account: +b.dataset.custVerify});
+      if (error) { showToast(errText(error), 'error'); return; }
+      showToast('تم تأكيد الحساب وربطه بملف المتابعة ✓');
+      const {data} = await sb.rpc('staff_cust_find', {p_phone: S.found.phone}); S.found = data; await load(state.branch, true); render();
+    });
+    document.querySelectorAll('[data-cust-reset]').forEach((b) => b.onclick = async () => {
+      const pw = prompt('كلمة المرور الجديدة للعميل (6 أحرف أو أرقام على الأقل) — أعطها له شفهياً:', String(Math.floor(100000 + Math.random() * 900000)));
+      if (pw === null) return;
+      const {error} = await sb.rpc('staff_cust_reset_password', {p_account: +b.dataset.custReset, p_password: pw.trim()});
+      if (error) { showToast(errText(error), 'error'); return; }
+      showToast('تم تغيير كلمة المرور ✓');
+    });
+    $('cust-coupon-btn')?.addEventListener('click', async () => {
+      const code = $('cust-coupon-code').value.trim(); if (!code) return;
+      const {data, error} = await sb.rpc('staff_cust_coupon', {p_code: code, p_use: false});
+      S.coupon = error ? {error: /not_found/.test(error.message) ? 'لا يوجد كوبون بهذا الكود' : errText(error)} : {...data, code};
+      render();
+    });
+    $('cust-coupon-use')?.addEventListener('click', async () => {
+      const {data, error} = await sb.rpc('staff_cust_coupon', {p_code: S.coupon.code, p_use: true});
+      if (error) { showToast(errText(error), 'error'); return; }
+      S.coupon = {...data, code: S.coupon.code}; render();
+    });
+    $('cust-link-copy')?.addEventListener('click', () => { navigator.clipboard?.writeText(new URL('customer.html', location.href).href); showToast('تم نسخ الرابط ✓'); });
+    const qrBox = $('cust-qr');
+    if (qrBox && typeof qrcode !== 'function' && !S.qrLoading && typeof loadScript === 'function') { S.qrLoading = true; loadScript(QR_LIB).then(() => render()).catch(() => {}); }
+    if (qrBox && typeof qrcode === 'function') {
+      try { const q = qrcode(0, 'M'); q.addData(new URL('customer.html', location.href).href); q.make(); qrBox.innerHTML = q.createSvgTag({cellSize: 4, margin: 2}) + '<div style="font-size:11px;color:var(--text3)">اطبع هذا الكود وضعه على الكاشير</div>'; } catch {}
+    }
+    $('cust-settings-save')?.addEventListener('click', () => {
+      branches.forEach((b) => {
+        const v = (cls) => document.querySelector(`.${cls}[data-id="${b.id}"]`);
+        b.whatsapp = (v('cust-wa')?.value || '').replace(/[^0-9+]/g, '');
+        b.phone = (v('cust-tel')?.value || '').replace(/[^0-9+]/g, '');
+        b.public = !!v('cust-pub')?.checked;
+        b.services = [...document.querySelectorAll(`.cust-sv[data-id="${b.id}"]:checked`)].map((x) => x.value);
+      });
+      saveAll(); render(); showToast('تم حفظ إعدادات صفحة العملاء ✓');
+    });
+  }
+
+  return {nav, label, renderPage, bind, onLogin, reset, _S: S};
+})();

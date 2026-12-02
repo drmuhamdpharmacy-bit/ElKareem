@@ -14,6 +14,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@300;400;500;700;800&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="crm.js"></script> <!-- CRM: متابعة العملاء -->
+<script src="custstaff.js"></script> <!-- طلبات العملاء (تطبيق العملاء) -->
 <script src="finance.js"></script> <!-- المالية: للمالك فقط -->
 <script src="notify.js"></script> <!-- الإشعارات -->
 <style>
@@ -874,6 +875,7 @@ async function afterLogin(session){
   CRM.onLogin(); // CRM
   FIN.onLogin(); // المالية
   NOTIF.onLogin(); // الإشعارات
+  CUST.onLogin(); // طلبات العملاء
 }
 async function doLogout(){
   if(_realtimeSub){sb.removeChannel(_realtimeSub);_realtimeSub=null}
@@ -882,7 +884,7 @@ async function doLogout(){
   await sb.auth.signOut();
   logoutLocal();
 }
-function logoutLocal(){_myBranches=null;CRM.reset();FIN.reset();NOTIF.reset();stopKiosk();document.querySelectorAll('.toast').forEach(t=>t.remove());state.loggedIn=false;state.user=null;state.myPerfEmpId=null;state.modal=null;resetData();render()}
+function logoutLocal(){_myBranches=null;CUST.reset();CRM.reset();FIN.reset();NOTIF.reset();stopKiosk();document.querySelectorAll('.toast').forEach(t=>t.remove());state.loggedIn=false;state.user=null;state.myPerfEmpId=null;state.modal=null;resetData();render()}
 
 // ══════════════════════════════════════════════
 //  NOTIFICATIONS
@@ -929,7 +931,7 @@ function navItems(){
   if(role==='employee'){
     const empPages=state.user.pages||EMP_PAGES;
     const empItems=ALL_EMP_PAGES.filter(p=>empPages.includes(p.id));
-    return CRM.nav([{group:'حسابي',items:[...empItems.map(p=>({id:p.id,icon:p.icon,label:p.label})),{id:'mypassword',icon:'🔑',label:'كلمة المرور'}]}]); // CRM
+    return CUST.nav(CRM.nav([{group:'حسابي',items:[...empItems.map(p=>({id:p.id,icon:p.icon,label:p.label})),{id:'mypassword',icon:'🔑',label:'كلمة المرور'}]}])); // CRM + طلبات العملاء
   }
   const pages=state.user.pages||[],has=id=>state.user.role==='owner'||pages.includes(id),groups=[];
   const main=[];if(has('dashboard'))main.push({id:'dashboard',icon:'📊',label:'لوحة التحكم'});if(has('monthly'))main.push({id:'monthly',icon:'📅',label:'الإدخال الشهري'});if(has('payroll'))main.push({id:'payroll',icon:'💰',label:'كشف الرواتب'});if(has('commission'))main.push({id:'commission',icon:'📈',label:'شفافية العمولة'});if(main.length)groups.push({group:'رئيسي',items:main});
@@ -937,7 +939,7 @@ function navItems(){
   const an=[];if(has('kpi'))an.push({id:'kpi',icon:'⭐',label:'محرك KPI'});if(has('leaderboard'))an.push({id:'leaderboard',icon:'🏆',label:'المتصدرون'});if(has('insights'))an.push({id:'insights',icon:'💡',label:'التحليلات'});if(an.length)groups.push({group:'تحليلات',items:an});
   const comm=[];if(has('messages'))comm.push({id:'messages',icon:'💬',label:'الرسائل'});if(has('audit'))comm.push({id:'audit',icon:'🕵️',label:'سجل التغييرات'});if(has('settings'))comm.push({id:'settings',icon:'⚙️',label:'الإعدادات'});if(comm.length)groups.push({group:'أخرى',items:comm});
   groups[state.user.role==='senior'?'unshift':'push']({group:'حسابي',items:[...(state.user.empId?[{id:'mycheckin',icon:'📍',label:'الحضور وساعاتي'}]:[]),{id:'myperformance',icon:'🪪',label:'أدائي الشهري'},...(state.user.empId?[{id:'myleaves',icon:'🌴',label:'إجازاتي'}]:[]),{id:'mypassword',icon:'🔑',label:'كلمة المرور'}]});
-  return FIN.nav(CRM.nav(groups)); // CRM + المالية (owners only)
+  return FIN.nav(CUST.nav(CRM.nav(groups))); // CRM + طلبات العملاء + المالية (owners only)
 }
 
 // ══════════════════════════════════════════════
@@ -1045,7 +1047,7 @@ function renderSidebar(){
 // ══════════════════════════════════════════════
 function renderTopbar(){
   const labels={dashboard:'لوحة التحكم',monthly:'الإدخال الشهري',payroll:'كشف الرواتب',commission:'شفافية العمولة',employees:'إدارة الموظفين',attendance:'الحضور والتأخير',missions:'المهام والأهداف',bonuses:'المكافآت والجزاءات',withdrawals:'🛒 المسحوبات',kpi:'محرك KPI',leaderboard:'المتصدرون',insights:'التحليلات',messages:'الرسائل',settings:'الإعدادات',myperformance:'أدائي الشهري',mymissions:'مهامي',myattendance:'سجل حضوري',mymessages:'رسائلي',shifts:'جدول الورديات',mypassword:'كلمة المرور',leaves:'الإجازات والطلبات',kiosk:'📺 شاشة الحضور',audit:'سجل التغييرات',mycheckin:'الحضور وساعاتي',myleaves:'إجازاتي'};
-  return`<div class="topbar"><div class="topbar-left"><button class="hamburger" id="hamburger-btn">☰</button><h2>${labels[state.page]||CRM.label(state.page)||FIN.label(state.page)||''}</h2></div><div class="topbar-right">${NOTIF.bell()}<button class="btn btn-ghost btn-sm" id="top-logout-btn" title="تسجيل الخروج" style="font-size:13px;padding:6px 10px;white-space:nowrap">🚪 <span class="top-logout-label">خروج</span></button>${isOwner()&&Object.keys(branchData).length>1?`<select id="branch-sel" class="branch-sel">${Object.keys(branchData).map(b=>`<option value="${esc(b)}"${b===state.branch?' selected':''}>🏢 ${esc(branchName(b))}</option>`).join('')}</select>`:`<span class="badge badge-green" style="padding:6px 12px">🏢 ${esc(branchName(state.branch))}</span>`}<select id="year-sel" style="width:86px">${[2025,2026,2027,2028,2029,2030].map(y=>`<option value="${y}"${state.year===y?' selected':''}>${y}</option>`).join('')}</select><select id="month-sel" style="width:108px">${MONTHS_AR.map((m,i)=>`<option value="${i}"${state.month===i?' selected':''}>${m}</option>`).join('')}</select></div></div>`;
+  return`<div class="topbar"><div class="topbar-left"><button class="hamburger" id="hamburger-btn">☰</button><h2>${labels[state.page]||CUST.label(state.page)||CRM.label(state.page)||FIN.label(state.page)||''}</h2></div><div class="topbar-right">${NOTIF.bell()}<button class="btn btn-ghost btn-sm" id="top-logout-btn" title="تسجيل الخروج" style="font-size:13px;padding:6px 10px;white-space:nowrap">🚪 <span class="top-logout-label">خروج</span></button>${isOwner()&&Object.keys(branchData).length>1?`<select id="branch-sel" class="branch-sel">${Object.keys(branchData).map(b=>`<option value="${esc(b)}"${b===state.branch?' selected':''}>🏢 ${esc(branchName(b))}</option>`).join('')}</select>`:`<span class="badge badge-green" style="padding:6px 12px">🏢 ${esc(branchName(state.branch))}</span>`}<select id="year-sel" style="width:86px">${[2025,2026,2027,2028,2029,2030].map(y=>`<option value="${y}"${state.year===y?' selected':''}>${y}</option>`).join('')}</select><select id="month-sel" style="width:108px">${MONTHS_AR.map((m,i)=>`<option value="${i}"${state.month===i?' selected':''}>${m}</option>`).join('')}</select></div></div>`;
 }
 
 // ══════════════════════════════════════════════
@@ -1078,7 +1080,7 @@ function renderPage(){
     case 'leaves':return renderLeaves();
     case 'myleaves':return renderMyLeaves();
     case 'audit':return isOwner()?renderAudit():'';
-    default:return FIN.renderPage(state.page)||CRM.renderPage(state.page); // المالية (fin_*) + CRM pages (crm_*)
+    default:return CUST.renderPage(state.page)||FIN.renderPage(state.page)||CRM.renderPage(state.page); // طلبات العملاء + المالية (fin_*) + CRM pages (crm_*)
   }
 }
 
@@ -2087,7 +2089,7 @@ function renderModal(){
     content=`<div class="modal-header"><h3>✉️ إرسال رسالة</h3><button class="modal-close" id="modal-cancel">✕</button></div><div class="form-group"><label>إلى</label><select id="modal-emp"><option value="all">جميع الموظفين</option>${employees.map(e=>`<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></div><div class="form-group"><label>نوع الرسالة</label><select id="modal-type"><option>إطراء وتحفيز</option><option>تحذير أو توجيه</option><option>معلومات عامة</option><option>هدف أو مهمة</option></select></div><div class="form-group"><label>نص الرسالة</label><textarea id="modal-body" rows="4"></textarea></div><div class="modal-footer"><button class="btn btn-ghost" id="modal-cancel-2">إلغاء</button><button class="btn btn-primary" id="modal-save">إرسال</button></div>`;
   } else if(m.type==='edit-emp'){
     const e=m.emp;
-    content=`<div class="modal-header"><h3>✏️ تعديل بيانات الموظف</h3><button class="modal-close" id="modal-cancel">✕</button></div><div class="form-row"><div class="form-group"><label>الاسم</label><input id="emp-name" value="${esc(e.name)}"></div><div class="form-group"><label>الدور</label><input id="emp-role" value="${esc(e.role)}"></div></div><div class="form-row"><div class="form-group"><label>سعر الساعة (ج.م)</label><input type="number" id="emp-hourrate" value="${e.hourRate}"></div><div class="form-group"><label>العمولة %</label><input type="number" id="emp-commpct" value="${e.commPct}" step="0.5"></div></div><div class="form-row"><div class="form-group"><label>الوردية</label><input id="emp-shift" value="${esc(e.shift)}"></div><div class="form-group"><label>وقت الحضور المقرر</label><input type="time" id="emp-schedtime" value="${esc(e.scheduledTime)}"></div></div><div class="form-row"><div class="form-group"><label>مكافأة ثابتة (ج.م)</label><input type="number" id="emp-fixedbonus" value="${e.fixedBonus||0}"></div><div class="form-group"><label>اسم المكافأة</label><input id="emp-bonusname" value="${esc(e.bonusName||'')}"></div></div><div class="form-row"><div class="form-group"><label>📱 رقم واتساب (للإشعارات)</label><input id="emp-phone" type="tel" dir="ltr" placeholder="01xxxxxxxxx" value="${esc(e.phone||'')}"></div><div class="form-group"></div></div><label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:14px;padding:10px 12px;background:var(--bg3);border-radius:8px;cursor:pointer;font-size:13px"><input type="checkbox" id="emp-nogeo" style="width:auto;margin-top:3px"${e.noGeo?' checked':''}><span><strong>📍 تسجيل الحضور بدون التحقق من الموقع</strong><br><span style="color:var(--text2);font-size:12px">لمن لا يعمل الموقع (GPS) في موبايله. يبقى مسح كود شاشة الفرع مطلوباً.</span></span></label><label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:14px;padding:10px 12px;background:var(--bg3);border-radius:8px;cursor:pointer;font-size:13px"><input type="checkbox" id="emp-nolatepen" style="width:auto;margin-top:3px"${e.noLatePen?' checked':''}><span><strong>⏰ بدون خصم تأخير</strong><br><span style="color:var(--text2);font-size:12px">يُسجَّل تأخيره ويظهر في KPI كالعادة، لكن لا يُخصم من راتبه.</span></span></label>${empBranchesBox(e)}<div class="modal-footer"><button class="btn btn-ghost" id="modal-cancel-2">إلغاء</button><button class="btn btn-primary" id="modal-save-emp" data-id="${e.id}">💾 حفظ</button></div>`;
+    content=`<div class="modal-header"><h3>✏️ تعديل بيانات الموظف</h3><button class="modal-close" id="modal-cancel">✕</button></div><div class="form-row"><div class="form-group"><label>الاسم</label><input id="emp-name" value="${esc(e.name)}"></div><div class="form-group"><label>الدور</label><input id="emp-role" value="${esc(e.role)}"></div></div><div class="form-row"><div class="form-group"><label>سعر الساعة (ج.م)</label><input type="number" id="emp-hourrate" value="${e.hourRate}"></div><div class="form-group"><label>العمولة %</label><input type="number" id="emp-commpct" value="${e.commPct}" step="0.5"></div></div><div class="form-row"><div class="form-group"><label>الوردية</label><input id="emp-shift" value="${esc(e.shift)}"></div><div class="form-group"><label>وقت الحضور المقرر</label><input type="time" id="emp-schedtime" value="${esc(e.scheduledTime)}"></div></div><div class="form-row"><div class="form-group"><label>مكافأة ثابتة (ج.م)</label><input type="number" id="emp-fixedbonus" value="${e.fixedBonus||0}"></div><div class="form-group"><label>اسم المكافأة</label><input id="emp-bonusname" value="${esc(e.bonusName||'')}"></div></div><div class="form-row"><div class="form-group"><label>📱 رقم واتساب (للإشعارات)</label><input id="emp-phone" type="tel" dir="ltr" placeholder="01xxxxxxxxx" value="${esc(e.phone||'')}"></div><div class="form-group"><label>الجنس (لـ«صيدلانية متاحة» في صفحة العملاء)</label><select id="emp-gender"><option value="">—</option>${['ذكر','أنثى'].map(g=>`<option${e.gender===g?' selected':''}>${g}</option>`).join('')}</select></div></div><label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:14px;padding:10px 12px;background:var(--bg3);border-radius:8px;cursor:pointer;font-size:13px"><input type="checkbox" id="emp-nogeo" style="width:auto;margin-top:3px"${e.noGeo?' checked':''}><span><strong>📍 تسجيل الحضور بدون التحقق من الموقع</strong><br><span style="color:var(--text2);font-size:12px">لمن لا يعمل الموقع (GPS) في موبايله. يبقى مسح كود شاشة الفرع مطلوباً.</span></span></label><label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:14px;padding:10px 12px;background:var(--bg3);border-radius:8px;cursor:pointer;font-size:13px"><input type="checkbox" id="emp-nolatepen" style="width:auto;margin-top:3px"${e.noLatePen?' checked':''}><span><strong>⏰ بدون خصم تأخير</strong><br><span style="color:var(--text2);font-size:12px">يُسجَّل تأخيره ويظهر في KPI كالعادة، لكن لا يُخصم من راتبه.</span></span></label>${empBranchesBox(e)}<div class="modal-footer"><button class="btn btn-ghost" id="modal-cancel-2">إلغاء</button><button class="btn btn-primary" id="modal-save-emp" data-id="${e.id}">💾 حفظ</button></div>`;
   } else if(m.type==='edit-user'||m.type==='add-user'){
     const isNew=m.type==='add-user',u=isNew?(m.user||{username:'',name:'',role:'employee',empId:''}):m.user,self=!isNew&&u.id===state.user.id;
     content=`<div class="modal-header"><h3>${isNew?'➕ مستخدم جديد':'✏️ تعديل المستخدم'}</h3><button class="modal-close" id="modal-cancel">✕</button></div>
@@ -2151,6 +2153,7 @@ function renderModal(){
 // ══════════════════════════════════════════════
 function bindEvents(){
   try{CRM.bind()}catch(e){console.error('CRM',e)} // CRM
+  try{CUST.bind()}catch(e){console.error('CUST',e)} // طلبات العملاء
   try{FIN.bind()}catch(e){console.error('FIN',e)} // المالية
   try{NOTIF.bind()}catch(e){console.error('NOTIF',e)} // الإشعارات
   // Nav
@@ -2658,7 +2661,7 @@ function bindEvents(){
     } else if(mm.type==='edit-emp'){
       document.getElementById('modal-save-emp')?.addEventListener('click',()=>{
         const emp=employees.find(e=>e.id===mm.emp.id);
-        emp.name=document.getElementById('emp-name').value;emp.role=document.getElementById('emp-role').value;emp.hourRate=+document.getElementById('emp-hourrate').value;emp.commPct=+document.getElementById('emp-commpct').value;emp.shift=document.getElementById('emp-shift').value;emp.scheduledTime=document.getElementById('emp-schedtime').value;emp.fixedBonus=+document.getElementById('emp-fixedbonus').value||0;emp.bonusName=document.getElementById('emp-bonusname').value;emp.noGeo=!!document.getElementById('emp-nogeo')?.checked;emp.noLatePen=!!document.getElementById('emp-nolatepen')?.checked;{const ph=(document.getElementById('emp-phone')?.value||'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[^0-9+]/g,'');if(ph&&!/^(\+?20)?0?1[0125][0-9]{8}$/.test(ph)){showToast('رقم الواتساب غير صحيح — مثال: 01012345678','error');return}emp.phone=ph}
+        emp.name=document.getElementById('emp-name').value;emp.role=document.getElementById('emp-role').value;emp.hourRate=+document.getElementById('emp-hourrate').value;emp.commPct=+document.getElementById('emp-commpct').value;emp.shift=document.getElementById('emp-shift').value;emp.scheduledTime=document.getElementById('emp-schedtime').value;emp.fixedBonus=+document.getElementById('emp-fixedbonus').value||0;emp.bonusName=document.getElementById('emp-bonusname').value;emp.noGeo=!!document.getElementById('emp-nogeo')?.checked;emp.gender=document.getElementById('emp-gender')?.value||'';emp.noLatePen=!!document.getElementById('emp-nolatepen')?.checked;{const ph=(document.getElementById('emp-phone')?.value||'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[^0-9+]/g,'');if(ph&&!/^(\+?20)?0?1[0125][0-9]{8}$/.test(ph)){showToast('رقم الواتساب غير صحيح — مثال: 01012345678','error');return}emp.phone=ph}
         const added=[],removed=[];
         document.querySelectorAll('.emp-also').forEach(cb=>{const b=cb.value,d=branchData[b];if(!d)return;const list=d.employees||(d.employees=[]);const c=list.find(x=>x.id===emp.id);
           if(cb.checked){if(!c){list.push({...clone(emp),home:state.branch,fixedBonus:0,bonusName:''});added.push(b)}else if(c.leftMk||c.home!==state.branch){delete c.leftMk;delete c.movedTo;c.home=state.branch;added.push(b)}}
