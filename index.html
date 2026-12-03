@@ -2037,7 +2037,8 @@ function dailySalesCard(){
   const sum=Object.values(daily).reduce((s,v)=>s+(+v||0),0);
   return`<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>🗓️ المبيعات اليومية</h3><button class="btn btn-primary btn-sm" id="save-daily-btn">💾 حفظ المبيعات اليومية</button></div>
     <p style="color:var(--text2);font-size:12px;margin-bottom:12px">اختياري: سجّل مبيعات كل يوم وسيصبح «إجمالي المبيعات» = مجموع الأيام تلقائياً، فيبقى تقدّم الهدف محدّثاً طوال الشهر.</p>
-    <div class="daily-grid">${Array.from({length:n},(_,i)=>i+1).map(d=>`<div><label style="font-size:11px;margin-bottom:2px">${d}</label><input type="number" class="daily-inp" data-day="${d}" value="${daily[d]??''}" min="0"></div>`).join('')}</div>
+    <div class="daily-grid">${Array.from({length:n},(_,i)=>i+1).map(d=>{const dt=new Date(state.year,state.month,d),wd=['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'][dt.getDay()],iso=`${state.year}-${String(state.month+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`,today=iso===todayCairo(),fri=dt.getDay()===5;
+      return`<div${today?' style="background:rgba(16,185,129,.08);border-radius:8px;padding:3px;outline:2px solid var(--success)"':''}><label style="font-size:11px;margin-bottom:2px;display:flex;justify-content:space-between;gap:4px"><span style="font-weight:800">${d}/${state.month+1}</span><span style="color:${fri?'var(--danger)':'var(--text3)'}">${today?'اليوم':wd}</span></label><input type="number" class="daily-inp" data-day="${d}" value="${daily[d]??''}" min="0" placeholder="${d}/${state.month+1}" title="${wd} ${d}/${state.month+1}/${state.year}"></div>`}).join('')}</div>
     <div style="margin-top:12px;font-size:13px;color:var(--text2)">مجموع الأيام المسجلة: <strong style="color:var(--gold2)">${fmtNum(sum)} ج.م</strong> (${Object.keys(daily).length} يوم)</div></div>`;
 }
 
