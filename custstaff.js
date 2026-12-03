@@ -5,7 +5,7 @@
 //  Server: supabase-customers.sql (staff_cust_* functions). Uses the app's globals.
 // ════════════════════════════════════════════════════════════════════
 const CUST = (() => {
-  const S = {orders: {}, loading: {}, missing: false, found: undefined, coupon: null, timer: null, newCount: 0, zoom: null, findPhone: '', couponCode: '', dirty: false};
+  const S = {orders: {}, loading: {}, missing: false, found: undefined, coupon: null, timer: null, newCount: 0, zoom: null, img: {}, findPhone: '', couponCode: '', dirty: false};
   const isStaffRole = () => state.user && ['owner', 'senior', 'employee'].includes(state.user.role);
   const KIND = {refill: '🛍️ علاج شهري', prescription: '📄 روشتة', consult: '💬 استشارة', other: '🛍️ طلب'};
   const STATUS = {new: ['جديد — لم يستلمه أحد', 'badge-red'], taken: ['قيد التنفيذ', 'badge-gold'], done: ['تم', 'badge-green'], cancelled: ['ملغي', 'badge-gray']};
@@ -72,7 +72,8 @@ const CUST = (() => {
           ${c.conditions ? `<div style="font-size:12px;margin-top:4px"><strong>الحالات:</strong> ${esc(c.conditions)}</div>` : ''}
           ${c.medications ? `<div style="font-size:12px;margin-top:2px"><strong>الأدوية:</strong> ${esc(c.medications)}</div>` : ''}
           ${o.details ? `<div style="background:var(--bg3);border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px;white-space:pre-wrap">${esc(o.details)}</div>` : ''}
-          ${o.image ? `<img src="${safeImg(o.image)}" data-cust-zoom="${o.id}" style="max-width:220px;max-height:160px;border-radius:8px;margin-top:8px;cursor:zoom-in;border:1px solid var(--border)" alt="روشتة">` : ''}
+          ${o.has_image || o.image ? (S.img[o.id] ? `<img src="${safeImg(S.img[o.id])}" data-cust-zoom="${o.id}" style="max-width:220px;max-height:160px;border-radius:8px;margin-top:8px;cursor:zoom-in;border:1px solid var(--border)" alt="روشتة">`
+            : `<div><button class="btn btn-ghost btn-sm" style="margin-top:8px" data-cust-img="${o.id}">📄 عرض صورة الروشتة</button></div>`) : ''}
           ${o.taken_by ? `<div style="font-size:11px;color:var(--text3);margin-top:6px">استلمه: ${esc(o.taken_by)}${o.taken_at ? ' · ' + ago(o.taken_at) : ''}</div>` : ''}
         </div>
         <div style="display:flex;flex-direction:column;gap:6px;align-items:stretch;min-width:150px">
@@ -151,7 +152,7 @@ const CUST = (() => {
     return `${settingsCard()}${toolsCard()}
       <div class="section-header"><h3>🛍️ طلبات العملاء — ${esc(branchName(state.branch))}</h3><button class="btn btn-ghost btn-sm" id="cust-refresh">🔄 تحديث</button></div>
       ${list}
-      ${z ? `<div id="cust-zoom" style="position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:600;display:flex;align-items:center;justify-content:center;cursor:zoom-out"><img src="${safeImg(z.image)}" style="max-width:95vw;max-height:92vh;border-radius:8px"></div>` : ''}`;
+      ${z ? `<div id="cust-zoom" style="position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:600;display:flex;align-items:center;justify-content:center;cursor:zoom-out"><img src="${safeImg(S.img[z.id])}" style="max-width:95vw;max-height:92vh;border-radius:8px"></div>` : ''}`;
   }
 
   // ---------------------------------------------------------------- actions
@@ -170,6 +171,12 @@ const CUST = (() => {
     document.querySelectorAll('[data-cust-done]').forEach((b) => b.onclick = () => setOrder(b.dataset.custDone, 'done'));
     document.querySelectorAll('[data-cust-cancel]').forEach((b) => b.onclick = () => { if (confirm('إلغاء هذا الطلب؟')) setOrder(b.dataset.custCancel, 'cancelled'); });
     document.querySelectorAll('[data-cust-zoom]').forEach((im) => im.onclick = () => { S.zoom = +im.dataset.custZoom; render(); });
+    document.querySelectorAll('[data-cust-img]').forEach((b) => b.onclick = async () => {
+      b.disabled = true; b.textContent = '⏳ …';
+      const {data, error} = await sb.rpc('staff_cust_order_image', {p_id: +b.dataset.custImg});
+      if (error || !data) { b.disabled = false; b.textContent = '📄 عرض صورة الروشتة'; showToast(error ? errText(error) : 'لا توجد صورة', 'error'); return; }
+      S.img[b.dataset.custImg] = data; render();
+    });
     $('cust-zoom')?.addEventListener('click', () => { S.zoom = null; render(); });
     const keep = (id, k) => { const i = $(id); if (!i) return; i.addEventListener('input', () => { S[k] = i.value; });
       i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $(id.replace(/-(phone|code)$/, '-btn'))?.click(); } }); };

@@ -313,13 +313,24 @@ declare me public.profiles := public._cust_staff();
 begin
   if me.role <> 'owner' and me.branch <> p_branch and not (p_branch = any(public._emp_branches(me.emp_id, me.branch))) then raise exception 'not_allowed'; end if;
   return coalesce((select jsonb_agg(x order by (x ->> 'open')::boolean desc, (x ->> 'id')::bigint desc) from (
-    select jsonb_build_object('id', o.id, 'kind', o.kind, 'details', o.details, 'image', o.image, 'status', o.status,
+    select jsonb_build_object('id', o.id, 'kind', o.kind, 'details', o.details, 'has_image', o.image is not null, 'status', o.status,
              'open', o.status in ('new', 'taken'), 'taken_by', o.taken_by, 'taken_at', o.taken_at, 'created_at', o.created_at,
              'customer', jsonb_build_object('id', a.id, 'name', a.name, 'phone', a.phone, 'age', a.age, 'gender', a.gender,
                'conditions', a.conditions, 'medications', a.medications, 'allergies', a.allergies, 'verified', a.verified_at is not null)) x
       from public.cust_orders o join public.cust_accounts a on a.id = o.account_id
      where o.branch = p_branch and (o.status in ('new', 'taken') or o.created_at > now() - interval '7 days')
      order by o.id desc limit 200) t), '[]'::jsonb);
+end $$;
+
+-- the prescription photo of one order — downloaded only when the employee taps it (the list carries no photos)
+create or replace function public.staff_cust_order_image(p_id bigint) returns text
+ language plpgsql security definer set search_path to 'public' as $$
+declare me public.profiles := public._cust_staff(); o public.cust_orders;
+begin
+  select * into o from public.cust_orders where id = p_id;
+  if o.id is null then raise exception 'not_found'; end if;
+  if me.role <> 'owner' and me.branch <> o.branch and not (o.branch = any(public._emp_branches(me.emp_id, me.branch))) then raise exception 'not_allowed'; end if;
+  return o.image;
 end $$;
 
 -- «أنا هتابعه»: the first one takes it; «تم»: done
