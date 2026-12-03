@@ -355,6 +355,28 @@ function ls(k){try{return JSON.parse(localStorage.getItem('ek7_'+k))}catch{retur
 function lss(k,v){localStorage.setItem('ek7_'+k,JSON.stringify(v))}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function safeImg(s){return typeof s==='string'&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s)?s:''}
+// Task photos are stored apart (supabase-photos.sql): a task keeps "ref:<id>.<version>" and the photo is
+// downloaded only when someone taps «عرض الصورة» — loading every photo made the app open very slowly.
+const PHOTO_CACHE={};
+const photoRef=s=>{const m=typeof s==='string'&&/^ref:(\d+)\.(\d+)$/.exec(s);return m?m[1]+'.'+m[2]:''};
+const hasPhoto=s=>!!(safeImg(s)||photoRef(s));
+function photoHTML(s,alt){
+  const d=safeImg(s);if(d)return`<img src="${d}" style="width:100%;max-height:180px;object-fit:cover;border-radius:8px" alt="${alt}">`;
+  const r=photoRef(s);if(!r)return'';
+  if(PHOTO_CACHE[r])return`<img src="${PHOTO_CACHE[r]}" style="width:100%;max-height:260px;object-fit:contain;border-radius:8px;cursor:zoom-in" data-photo-open="${r}" alt="${alt}">`;
+  return`<button class="btn btn-ghost btn-sm" data-photo-ref="${r}">📷 عرض الصورة</button>`;
+}
+async function showPhoto(r,btn){
+  if(btn){btn.disabled=true;btn.textContent='⏳ جاري تحميل الصورة…'}
+  const{data,error}=await sb.rpc('photo_get',{p_id:+r.split('.')[0]});
+  if(error||!safeImg(data)){if(btn){btn.disabled=false;btn.textContent='📷 عرض الصورة'}showToast(error?errMsg(error):'الصورة غير موجودة','error');return}
+  PHOTO_CACHE[r]=data;
+  document.querySelectorAll(`[data-photo-ref="${r}"]`).forEach(b=>{b.outerHTML=photoHTML('ref:'+r,'')});
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest&&e.target.closest('[data-photo-ref]');if(b){e.preventDefault();showPhoto(b.dataset.photoRef,b);return}
+  const o=e.target.closest&&e.target.closest('[data-photo-open]');if(o){const w=window.open();if(w){w.document.write(`<img src="${PHOTO_CACHE[o.dataset.photoOpen]}" style="max-width:100%">`);w.document.close()}}
+},true); // capture: works inside the upload box too
 function clone(o){return JSON.parse(JSON.stringify(o))}
 // Key-order-independent JSON, used to detect what actually changed.
 function stableStr(v){if(v===null||typeof v!=='object')return JSON.stringify(v)??'null';if(Array.isArray(v))return'['+v.map(stableStr).join(',')+']';return'{'+Object.keys(v).sort().filter(k=>v[k]!==undefined&&typeof v[k]!=='function').map(k=>JSON.stringify(k)+':'+stableStr(v[k])).join(',')+'}'}
@@ -1091,7 +1113,7 @@ function renderPage(){
 // ══════════════════════════════════════════════
 function missionCard(m,isEmployee,canUpload){
   const emp=employees.find(e=>e.id===m.empId);
-  const img=safeImg(m.imageData),empImg=safeImg(m.employeeImageData);
+  const img=photoHTML(m.imageData,'صورة المهمة'),empImg=photoHTML(m.employeeImageData,'صورة الموظف');
   const isNew=m.score!==undefined&&!m.seenByEmployee;
   return`<div class="card-sm" style="margin-bottom:12px;${isNew?'border-color:var(--gold);box-shadow:0 0 16px rgba(245,166,35,.2);':''}">
     ${isNew&&isEmployee?`<div style="background:rgba(245,166,35,.12);border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:12px;color:var(--gold2);font-weight:700;display:flex;gap:6px;align-items:center">⭐ تم تقييم هذه المهمة — اطلع على درجتك!</div>`:''}
@@ -1099,8 +1121,8 @@ function missionCard(m,isEmployee,canUpload){
       <div style="flex:1;min-width:0">
         <div style="font-weight:800;font-size:14px">${esc(m.title)}</div>
         <div style="font-size:12px;color:var(--text2);margin-top:3px;line-height:1.5;white-space:pre-wrap">${esc(m.desc)}</div>
-        ${img?`<img src="${img}" style="width:100%;max-height:180px;object-fit:cover;border-radius:8px;margin-top:8px;border:1px solid var(--border)" alt="صورة المهمة">`:''}
-        ${empImg?`<div style="margin-top:10px;padding:10px;background:rgba(16,185,129,.06);border:1px solid rgba(16,185,129,.25);border-radius:8px"><div style="font-size:11px;color:#15803d;margin-bottom:5px;font-weight:700">📷 صورة الموظف:</div><img src="${empImg}" style="width:100%;max-height:180px;object-fit:cover;border-radius:8px" alt="صورة الموظف"></div>`:''}
+        ${img?`<div style="margin-top:8px">${img}</div>`:''}
+        ${empImg?`<div style="margin-top:10px;padding:10px;background:rgba(16,185,129,.06);border:1px solid rgba(16,185,129,.25);border-radius:8px"><div style="font-size:11px;color:#15803d;margin-bottom:5px;font-weight:700">📷 صورة الموظف:</div>${empImg}</div>`:''}
         <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
           ${!isEmployee?`<span class="badge badge-blue">${esc(emp?.name||m.empId)}</span>`:''}
           ${(()=>{const{start,due}=missionDates(m);return`<span class="badge badge-gray">📅 ${fmtDM(start)} ← ${fmtDM(due)}</span>`})()}${(m.postponed||[]).length?(p=>`<span class="badge badge-blue" title="${esc((m.postponed||[]).map(x=>`${fmtDM(x.from)} ← ${fmtDM(x.to)}: ${x.reason} (${x.by})`).join('\n'))}">⏸ أُجّلت${m.postponed.length>1?` ${m.postponed.length} مرات`:''} — ${esc(p.reason)}</span>`)(m.postponed[m.postponed.length-1]):''}${m.photoRequired?`<span class="badge ${empImg?'badge-green':'badge-red'}">📷 صورة إلزامية${empImg?' ✓':''}</span>`:''}
@@ -2078,14 +2100,14 @@ function renderModal(){
       <div class="modal-footer"><button class="btn btn-ghost" id="modal-cancel-2">إلغاء</button><button class="btn btn-primary" id="modal-save">⏸ تأجيل</button></div>`;
   } else if(m.type==='score-mission'){
     content=`<div class="modal-header"><h3>⭐ تقييم المهمة</h3><button class="modal-close" id="modal-cancel">✕</button></div>
-      <div style="background:var(--bg3);border-radius:10px;padding:14px;margin-bottom:16px"><div style="font-weight:800;margin-bottom:4px">${esc(m.mission.title)}</div><div style="font-size:12px;color:var(--text2)">${esc(m.mission.desc)}</div>${safeImg(m.mission.employeeImageData)?`<img src="${safeImg(m.mission.employeeImageData)}" style="width:100%;max-height:200px;object-fit:cover;border-radius:8px;margin-top:10px">`:''}</div>
+      <div style="background:var(--bg3);border-radius:10px;padding:14px;margin-bottom:16px"><div style="font-weight:800;margin-bottom:4px">${esc(m.mission.title)}</div><div style="font-size:12px;color:var(--text2)">${esc(m.mission.desc)}</div>${hasPhoto(m.mission.employeeImageData)?`<div style="margin-top:10px" onclick="event.stopPropagation()">${photoHTML(m.mission.employeeImageData,'')}</div>`:''}</div>
       <div class="form-group"><label>الدرجة (0 – 100)</label><input id="modal-score" type="number" min="0" max="100" value="80"></div>
       <div class="modal-footer"><button class="btn btn-ghost" id="modal-cancel-2">إلغاء</button><button class="btn btn-primary" id="modal-save">💾 حفظ التقييم</button></div>`;
   } else if(m.type==='emp-upload-photo'){
     const _req=!!m.mission.photoRequired&&!m.mission.completed;
     content=`<div class="modal-header"><h3>${_req?'📷 صورة إثبات المهمة':'📷 رفع صورة للمهمة'}</h3><button class="modal-close" id="modal-cancel">✕</button></div>
       <p style="color:var(--text2);font-size:13px;margin-bottom:14px">${esc(m.mission.title)}</p>${_req?'<div style="background:rgba(245,166,35,.1);border:1px solid rgba(245,166,35,.3);border-radius:8px;padding:10px 12px;font-size:12px;color:var(--gold2);margin-bottom:12px">صوّر المكان بعد إنهاء المهمة. عند الحفظ تُرفع الصورة وتُسجَّل المهمة «منتهية» تلقائياً.</div>':''}
-      <div class="form-group"><div class="img-upload-area" id="emp-img-drop-area" onclick="document.getElementById('emp-mission-img-input').click()"><div id="emp-img-preview-wrap">${_pendingImg?`<img src="${_pendingImg}" style="width:100%;max-height:180px;object-fit:cover;border-radius:8px"><div style="font-size:12px;color:var(--success);margin-top:6px;font-weight:700">✅ تم تحميل الصورة — اضغط حفظ</div>`:safeImg(m.mission.employeeImageData)?`<img src="${safeImg(m.mission.employeeImageData)}" style="width:100%;max-height:180px;object-fit:cover;border-radius:8px"><div style="font-size:11px;color:var(--success);margin-top:6px">✅ اضغط لتغيير</div>`:`<div style="font-size:32px;margin-bottom:6px">📷</div><div>اضغط أو اسحب صورة</div><div style="font-size:11px;color:var(--text3);margin-top:4px">أو استخدم الأزرار بالأسفل</div>`}</div></div><input type="file" id="emp-mission-img-input" accept="image/*" capture="environment" style="display:none"><input type="file" id="emp-mission-img-gallery" accept="image/*" style="display:none"><div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick="document.getElementById('emp-mission-img-input').click()">📷 الكاميرا</button><button type="button" class="btn btn-ghost btn-sm" style="flex:1" onclick="document.getElementById('emp-mission-img-gallery').click()">🖼️ من المعرض</button></div></div>
+      <div class="form-group"><div class="img-upload-area" id="emp-img-drop-area" onclick="document.getElementById('emp-mission-img-input').click()"><div id="emp-img-preview-wrap">${_pendingImg?`<img src="${_pendingImg}" style="width:100%;max-height:180px;object-fit:cover;border-radius:8px"><div style="font-size:12px;color:var(--success);margin-top:6px;font-weight:700">✅ تم تحميل الصورة — اضغط حفظ</div>`:hasPhoto(m.mission.employeeImageData)?`<div onclick="event.stopPropagation()">${photoHTML(m.mission.employeeImageData,'')}</div><div style="font-size:11px;color:var(--success);margin-top:6px">✅ توجد صورة — اضغط هنا لتغييرها</div>`:`<div style="font-size:32px;margin-bottom:6px">📷</div><div>اضغط أو اسحب صورة</div><div style="font-size:11px;color:var(--text3);margin-top:4px">أو استخدم الأزرار بالأسفل</div>`}</div></div><input type="file" id="emp-mission-img-input" accept="image/*" capture="environment" style="display:none"><input type="file" id="emp-mission-img-gallery" accept="image/*" style="display:none"><div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="btn btn-primary btn-sm" style="flex:1" onclick="document.getElementById('emp-mission-img-input').click()">📷 الكاميرا</button><button type="button" class="btn btn-ghost btn-sm" style="flex:1" onclick="document.getElementById('emp-mission-img-gallery').click()">🖼️ من المعرض</button></div></div>
       <div class="modal-footer"><button class="btn btn-ghost" id="modal-cancel-2">إلغاء</button><button class="btn btn-primary" id="modal-save-emp-photo" data-mission-id="${esc(m.mission.id)}">${_req?'💾 حفظ الصورة وإتمام المهمة':'💾 حفظ الصورة'}</button></div>`;
   } else if(m.type==='send-msg'){
     content=`<div class="modal-header"><h3>✉️ إرسال رسالة</h3><button class="modal-close" id="modal-cancel">✕</button></div><div class="form-group"><label>إلى</label><select id="modal-emp"><option value="all">جميع الموظفين</option>${employees.map(e=>`<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></div><div class="form-group"><label>نوع الرسالة</label><select id="modal-type"><option>إطراء وتحفيز</option><option>تحذير أو توجيه</option><option>معلومات عامة</option><option>هدف أو مهمة</option></select></div><div class="form-group"><label>نص الرسالة</label><textarea id="modal-body" rows="4"></textarea></div><div class="modal-footer"><button class="btn btn-ghost" id="modal-cancel-2">إلغاء</button><button class="btn btn-primary" id="modal-save">إرسال</button></div>`;
@@ -2429,7 +2451,7 @@ function bindEvents(){
   document.querySelectorAll('[data-del-mission]').forEach(btn=>{btn.onclick=()=>{const mk=monthKey();missions[mk]=(missions[mk]||[]).filter(m=>m.id!==btn.dataset.delMission);saveAll();render()}});
   document.querySelectorAll('[data-complete-mission]').forEach(btn=>{btn.onclick=async()=>{
     const mk=monthKey(),id=btn.dataset.completeMission,m=empMissions(state.user.empId,mk).find(x=>x.id===id);if(!m)return;
-    if(m.photoRequired&&!m.employeeImageData){showToast(ERR_AR.photo_required,'error');return}
+    if(m.photoRequired&&!hasPhoto(m.employeeImageData)){showToast(ERR_AR.photo_required,'error');return}
     if(isStaff()){m.completed=true;saveAll()}
     else{btn.disabled=true;const{error}=await sb.rpc('emp_mission_action',{p_mk:mk,p_id:id,p_action:'complete'});if(error){btn.disabled=false;showToast(errMsg(error),'error');return}m.completed=true}
     render();showToast('تم تأكيد إتمام المهمة ✓');
@@ -2767,12 +2789,12 @@ function loadImg(file,previewId){
   };
   img.onload=function(){
     URL.revokeObjectURL(objUrl);
-    const MAX=1400;let w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
+    const MAX=1100;let w=img.naturalWidth||img.width,h=img.naturalHeight||img.height;
     if(!w||!h){img.onerror();return}
     const k=Math.min(1,MAX/Math.max(w,h));w=Math.round(w*k);h=Math.round(h*k);
     const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
     canvas.getContext('2d').drawImage(img,0,0,w,h);
-    const dataUrl=canvas.toDataURL('image/jpeg',0.82);
+    const dataUrl=canvas.toDataURL('image/jpeg',0.72);
     _pendingImg=dataUrl;
     const wrap=document.getElementById(previewId);
     if(wrap)wrap.innerHTML=`<img src="${dataUrl}" style="width:100%;max-height:180px;object-fit:cover;border-radius:8px"><div style="font-size:12px;color:var(--success);margin-top:6px;font-weight:700">✅ تم تحميل الصورة — اضغط حفظ</div>`;
