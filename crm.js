@@ -85,13 +85,18 @@ const CRM = (() => {
   const bName = id => (branchList().find(b => b.id === id) || {}).name || (typeof branchName === 'function' ? branchName(id) : id) || '';
   const branchOpts = (sel, allLabel) => (allLabel ? `<option value="">${allLabel}</option>` : '') +
     branchList().map(b => `<option value="${esc(b.id)}"${b.id === sel ? ' selected' : ''}>${esc(b.name)}</option>`).join('');
+  // owners can be «الموظف المسؤول» too: an owner without an employee code uses "OWN-…" (supabase-notifications.sql)
+  const myCode = () => state.user?.empId || (state.user?.role === 'owner' && state.user.id ? 'OWN-' + String(state.user.id).replace(/-/g, '').slice(0, 8) : null);
   function staffList() {
-    if (isStaffU()) { try { return allEmployees().filter(e => !e.leftMk); } catch { return employees || []; } }
+    if (isStaffU()) {
+      let list; try { list = allEmployees().filter(e => !e.leftMk); } catch { list = employees || []; }
+      return [...list, ...(S.owners || []).filter(o => !list.some(e => e.id === o.id)).map(o => ({id: o.id, name: '👑 ' + o.name, owner: true}))];
+    }
     return state.user.empId ? [{id: state.user.empId, name: state.user.name}] : [];
   }
   function empName(id) {
     if (!id) return '—';
-    if (id === state.user?.empId) return 'أنا';
+    if (id === myCode()) return 'أنا';
     const e = staffList().find(x => x.id === id);
     return e ? e.name : id;
   }
@@ -167,7 +172,7 @@ const CRM = (() => {
     return S.fu.branch || null;
   }
   function pageFollowups() {
-    const f = S.fu, br = fuBranch(), emp = f.mine ? state.user.empId : (f.emp || null);
+    const f = S.fu, br = fuBranch(), emp = f.mine ? myCode() : (f.emp || null);
     const key = [f.scope, br, emp, f.type, f.q].join('|');
     const rows = load('crm_fu', key, () => rpc('crm_followup_list', {p_scope: f.scope, p_branch: br, p_emp: emp, p_q: f.q, p_type: f.type || null}));
     const dash = load('crm_fu_dash', br || 'all', () => rpc('crm_dashboard', {p_branch: br}));
@@ -360,7 +365,7 @@ const CRM = (() => {
     const k = load('crm_kpi_month', `${from}|${br}`, () => rpc('crm_kpi', {p_from: from, p_to: to}));
     const card = (icon, lab, val, color, sub = '') => `<div class="stat-card"><span class="sc-icon">${icon}</span><div class="sc-label">${lab}</div><div class="sc-val" style="color:${color}">${val ?? '…'}</div>${sub ? `<div class="sc-sub">${sub}</div>` : ''}</div>`;
     const plans = d?.plans || {};
-    const staff = staffList().filter(e => !br || (e.branch || state.branch) === br);
+    const staff = staffList().filter(e => !e.owner && (!br || (e.branch || state.branch) === br));   // owners: listed only when they had follow-ups
     const kmap = Object.fromEntries((k || []).map(r => [r.emp_id, r]));
     const ids = [...new Set([...staff.map(e => e.id), ...(k || []).map(r => r.emp_id)])];
     return `${errorCard('crm_dash')}
@@ -464,7 +469,7 @@ const CRM = (() => {
             ${t === 'chronic' ? field('العلبة تكفي (يوم)', `<input id="crm-p-refill" type="number" min="5" max="365" value="${p?.refill_days || 30}">`)
                               : field('أيام المتابعة (بعد البدء)', `<input id="crm-p-days" placeholder="مثال: 7, 14, 30" value="${(p?.fu_days || [14]).join(', ')}">`)}</div>
           <div class="form-row">${field('الفرع', `<select id="crm-p-branch">${branchOpts(state.user.branch || state.branch)}</select>`)}
-            ${field('الموظف المسؤول', sel('crm-p-emp', staffList().map(e => [e.id, e.name]), state.user.empId || staffList()[0]?.id))}</div>
+            ${field('الموظف المسؤول', sel('crm-p-emp', staffList().map(e => [e.id, e.name]), myCode() || staffList()[0]?.id))}</div>
           ${field('ملاحظات', `<input id="crm-p-notes">`)}
           ${p?.instructions ? `<div class="crm-hint">💡 ${esc(p.instructions)}</div>` : ''}
           <div class="crm-preview" id="crm-p-preview" style="margin-top:10px"></div>` + foot('💾 إنشاء الخطة');
@@ -492,7 +497,7 @@ const CRM = (() => {
           field('السبب', `<input id="crm-pp-reason" placeholder="مثال: مسافر، طلب الاتصال لاحقاً">`) + foot('💾 تأجيل');
       case 'crm-single':
         return head('📅 متابعة واحدة') + `<div class="form-row">${field('التاريخ', `<input id="crm-s-date" type="date" value="${addDays(todayISO(), 7)}">`)}
-          ${field('الموظف المسؤول', sel('crm-s-emp', staffList().map(e => [e.id, e.name]), state.user.empId || staffList()[0]?.id))}</div>` +
+          ${field('الموظف المسؤول', sel('crm-s-emp', staffList().map(e => [e.id, e.name]), myCode() || staffList()[0]?.id))}</div>` +
           field('السبب / ملاحظات', `<input id="crm-s-notes" placeholder="مثال: الاتصال لتأكيد وصول الدواء">`) + foot();
       case 'crm-contact':
         return head('📝 تسجيل تواصل') + `<div class="form-row">${field('الوسيلة', sel('crm-k-channel', CHANNELS.map(c => [c, c]), 'زيارة داخل الصيدلية'))}
@@ -852,7 +857,11 @@ const CRM = (() => {
       <div class="crm-hint" style="margin-top:8px">تمثل ${typeof kpiWeights !== 'undefined' && kpiWeights?.satisfaction != null ? kpiWeights.satisfaction : 10}% من درجة KPI. سجّل نتيجة كل متابعة في يومها لتحصل على الدرجة الكاملة.</div>`}</div>`);
   }
 
-  function onLogin() { S.kpi = {}; S.kpiYear = null; S.fu.branch = undefined; S.dashBranch = undefined; S.imp = null; if (canUse()) loadKpi(true); }
+  function onLogin() {
+    S.kpi = {}; S.kpiYear = null; S.fu.branch = undefined; S.dashBranch = undefined; S.imp = null; S.owners = [];
+    if (canUse()) loadKpi(true);
+    if (isStaffU()) rpc('crm_owner_list').then(d => { S.owners = d || []; if (!state.modal) render(); }).catch(() => {});
+  }
   function reset() { S.kpi = {}; S.kpiYear = null; S.custId = null; S.dueCount = 0; }
 
   return {nav, label, renderPage, modal, bind, kpiScore, kpiDetail, perfCard, onLogin, reset, loadKpi, open, _S: S};
