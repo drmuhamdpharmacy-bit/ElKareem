@@ -776,7 +776,7 @@ function empMonthStats(emp,mk){
   return{hrs,sal,comm,bt,pt,wd,wdList:w.list.map(x=>({date:x.date,type:x.type,amount:+x.amount,note:x.note||''})),ptManual:pt-fp.amount-lp.amount,forgotWaived:isWaived(emp.id,mk),ptDays:dayPen(emp.id,mk).days,ptDayAmt:dayPen(emp.id,mk).amt,net:sal+comm+bt-pt-wd,kpi:getKPI(emp.id,mk),kpiParts:kpiBreakdown(emp.id,mk).parts.map(({k,l,w,s,auto,why,pts,edit})=>({k,l,w,s,auto,why,pts,edit:edit?{note:edit.note}:null})),att:getAttData(emp.id,mk),empSales:(md.empSales||{})[emp.id]||0,salesPct:salesShare(md,emp.id),commOff:!!commData.off,lateExcused:excusesOf(emp.id,mk).map(x=>({date:x.date,note:x.note||''})),lateWaived:lateWaivedOf(emp.id,mk).map(x=>({date:x.date})),lateFree:lateFreeOf(mk).map(x=>({date:x.date,note:x.note||''})),badges:empBadges(emp.id,mk).map(x=>{const b=badgeOf(x);return{k:b.k,icon:b.icon,name:b.name,desc:b.desc,note:x.note||''}}),commRate:commData.rate,auto:!!a,forgotPen:fp,forgotWaived:fp.waived};
 }
 // employee's share of the branch's total sales for the month (0 when the employee has no sales entered)
-function salesShare(md,empId){const es=(md.empSales||{})[empId]||0,tot=(md.sales||0)||Object.values(md.empSales||{}).reduce((t,v)=>t+(+v||0),0);return es>0&&tot>0?Math.round(es/tot*1000)/10:0}
+function salesShare(md,empId){const es=(md.empSales||{})[empId]||0,tot=+md.sales||0;return es>0&&tot>0?Math.round(es/tot*1000)/10:0}
 function buildEmpView(empId){
   const e=employees.find(x=>x.id===empId);
   const months={};allMonthKeys().forEach(mk=>{months[mk]=empMonthStats(e,mk)});
@@ -1209,9 +1209,10 @@ function renderMonthly(){
     <tbody>${employees.map(e=>{const hrs=md.hours[e.id]||0,au=!!autoAtt(e.id,monthKey());return`<tr><td style="font-weight:700">${e.name}</td><td><span class="badge badge-blue">${e.shift}</span></td><td><input type="number" class="hours-inp" data-id="${e.id}" value="${hrs}" style="width:100px" step="0.01"${au?' disabled title="محسوبة تلقائياً من الحضور"':''}>${au?' <span class="badge badge-green">⏱️ تلقائي</span>':''}</td><td style="color:var(--gold2);font-weight:700">${fmtNum(calcSalary(e,hrs),2)} ج.م</td></tr>`}).join('')}</tbody></table></div></div>
   <div class="card"><div class="section-header"><h3>💹 مبيعات كل موظف</h3><button class="btn btn-success" id="save-emp-sales-btn">💾 حفظ</button></div>
     <p style="color:var(--text2);font-size:12px;margin-bottom:14px">تؤثر على درجة KPI لكل موظف.</p>
-    <div class="table-wrap"><table><thead><tr><th>الموظف</th><th>مبيعات الشهر (ج.م)</th><th>% من الإجمالي</th></tr></thead>
-    <tbody>${(()=>{const empS=md.empSales||{},totalES=Object.values(empS).reduce((s,v)=>s+v,0)||1;return employees.map(e=>{const s=empS[e.id]||0;return`<tr><td style="font-weight:700">${e.name}</td><td><input type="number" class="emp-sales-inp" data-id="${e.id}" value="${s}" style="width:140px"></td><td style="color:var(--accent3);font-weight:700">${s>0?((s/totalES)*100).toFixed(1)+'%':'—'}</td></tr>`}).join('')})()}</tbody></table></div>
-    <div style="margin-top:12px;padding:10px 14px;background:var(--bg3);border-radius:8px;font-size:13px;color:var(--text2)">إجمالي مبيعات الموظفين: <strong style="color:var(--gold2)">${fmtNum(Object.values(getMonthData().empSales||{}).reduce((s,v)=>s+v,0))} ج.م</strong></div>
+    <div class="table-wrap"><table><thead><tr><th>الموظف</th><th>مبيعات الشهر (ج.م)</th><th>% من مبيعات الفرع</th></tr></thead>
+    <tbody>${(()=>{const empS=md.empSales||{},brT=+md.sales||0;return employees.map(e=>{const s=empS[e.id]||0;return`<tr><td style="font-weight:700">${e.name}</td><td><input type="number" class="emp-sales-inp" data-id="${e.id}" value="${s}" style="width:140px"></td><td style="color:var(--accent3);font-weight:700">${s>0&&brT>0?((s/brT)*100).toFixed(1)+'%':'—'}</td></tr>`}).join('')})()}</tbody></table></div>
+    ${+md.sales>0?'':'<p style="color:var(--warn);font-size:12px;margin-top:8px">⚠️ أدخل «المبيعات الإجمالية» للفرع (أو المبيعات اليومية) لتظهر النسبة.</p>'}
+    <div style="margin-top:12px;padding:10px 14px;background:var(--bg3);border-radius:8px;font-size:13px;color:var(--text2)">إجمالي مبيعات الموظفين: <strong style="color:var(--gold2)">${fmtNum(Object.values(getMonthData().empSales||{}).reduce((s,v)=>s+v,0))} ج.م</strong>${+md.sales>0?` — ${(Object.values(getMonthData().empSales||{}).reduce((s,v)=>s+v,0)/md.sales*100).toFixed(1)}% من مبيعات الفرع (${fmtNum(md.sales)} ج.م)`:''}</div>
   </div>
   ${dailySalesCard()}`;
 }
@@ -2032,14 +2033,22 @@ function renderBackupCard(){
   return`<div class="card"><h3 style="margin-bottom:8px">💾 نسخة احتياطية</h3><p style="color:var(--text2);font-size:12px;margin-bottom:12px">يُنصح بتحميل نسخة مرة كل شهر والاحتفاظ بها.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-success" id="backup-xlsx-btn">📊 تحميل Excel (${esc(branchName(state.branch))})</button><button class="btn btn-ghost" id="backup-json-btn">🗄️ نسخة كاملة لكل الفروع (JSON)</button></div></div>`;
 }
+// Daily sales follow the pay month (26 → 25), saved by date ("2026-12-04") in the month they belong to.
+// Older entries were saved by day number of the calendar month: they are read as dates of that month and stay
+// counted in the month they were saved in (a closed month's total never changes); another month shows them locked.
+function dailyIso(mk,k){if(/^\d{4}-\d{2}-\d{2}$/.test(k))return k;const[y,m0]=mk.split('-').map(Number);return/^\d{1,2}$/.test(k)?`${y}-${String(m0+1).padStart(2,'0')}-${String(+k).padStart(2,'0')}`:null}
+function dailyByDate(mk){const out={},d=(monthlyData[mk]||{}).daily||{};Object.entries(d).forEach(([k,v])=>{const iso=dailyIso(mk,k);if(iso)out[iso]=+v||0});return out}
 function dailySalesCard(){
-  const md=getMonthData(),daily=md.daily||{},n=new Date(state.year,state.month+1,0).getDate();
-  const sum=Object.values(daily).reduce((s,v)=>s+(+v||0),0);
-  return`<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>🗓️ المبيعات اليومية</h3><button class="btn btn-primary btn-sm" id="save-daily-btn">💾 حفظ المبيعات اليومية</button></div>
-    <p style="color:var(--text2);font-size:12px;margin-bottom:12px">اختياري: سجّل مبيعات كل يوم وسيصبح «إجمالي المبيعات» = مجموع الأيام تلقائياً، فيبقى تقدّم الهدف محدّثاً طوال الشهر.</p>
-    <div class="daily-grid">${Array.from({length:n},(_,i)=>i+1).map(d=>{const dt=new Date(state.year,state.month,d),wd=['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'][dt.getDay()],iso=`${state.year}-${String(state.month+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`,today=iso===todayCairo(),fri=dt.getDay()===5;
-      return`<div${today?' style="background:rgba(16,185,129,.08);border-radius:8px;padding:3px;outline:2px solid var(--success)"':''}><label style="font-size:11px;margin-bottom:2px;display:flex;justify-content:space-between;gap:4px"><span style="font-weight:800">${d}/${state.month+1}</span><span style="color:${fri?'var(--danger)':'var(--text3)'}">${today?'اليوم':wd}</span></label><input type="number" class="daily-inp" data-day="${d}" value="${daily[d]??''}" min="0" placeholder="${d}/${state.month+1}" title="${wd} ${d}/${state.month+1}/${state.year}"></div>`}).join('')}</div>
-    <div style="margin-top:12px;font-size:13px;color:var(--text2)">مجموع الأيام المسجلة: <strong style="color:var(--gold2)">${fmtNum(sum)} ج.م</strong> (${Object.keys(daily).length} يوم)</div></div>`;
+  const mk=monthKey(),own=dailyByDate(mk),p=payPeriod(),dates=[];
+  for(let t=Date.parse(p.from+'T00:00:00Z');t<=Date.parse(p.to+'T00:00:00Z');t+=86400000)dates.push(new Date(t).toISOString().slice(0,10));
+  const others={};Object.keys(monthlyData||{}).forEach(k=>{if(k===mk)return;Object.entries(dailyByDate(k)).forEach(([iso,v])=>{if(dates.includes(iso)&&!(iso in own))others[iso]={mk:k,v}})});
+  const sum=Object.values(own).reduce((s,v)=>s+v,0),WD=['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'],tdy=todayCairo();
+  const cell=iso=>{const[y,m,d]=iso.split('-').map(Number),wdI=new Date(Date.UTC(y,m-1,d)).getUTCDay(),wd=WD[wdI],today=iso===tdy,lbl=`${d}/${m}`,o=others[iso];
+    return`<div${today?' style="background:rgba(16,185,129,.08);border-radius:8px;padding:3px;outline:2px solid var(--success)"':''}><label style="font-size:11px;margin-bottom:2px;display:flex;justify-content:space-between;gap:4px"><span style="font-weight:800">${lbl}</span><span style="color:${wdI===5?'var(--danger)':'var(--text3)'}">${today?'اليوم':wd}</span></label>${o?`<input type="number" value="${o.v}" disabled title="مسجّلة ومحسوبة ضمن ${esc(mkLabel(o.mk))}"><div style="font-size:10px;color:var(--text3)">ضمن ${esc(mkLabel(o.mk))}</div>`:`<input type="number" class="daily-inp" data-date="${iso}" value="${own[iso]??''}" min="0" placeholder="${lbl}" title="${wd} ${lbl}/${y}">`}</div>`};
+  return`<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>🗓️ المبيعات اليومية — ${payRangeLabel()}</h3><button class="btn btn-primary btn-sm" id="save-daily-btn">💾 حفظ المبيعات اليومية</button></div>
+    <p style="color:var(--text2);font-size:12px;margin-bottom:12px">من يوم 26 إلى يوم 25 مثل الرواتب. اختياري: سجّل مبيعات كل يوم وسيصبح «إجمالي المبيعات» = مجموع الأيام تلقائياً، فيبقى تقدّم الهدف محدّثاً طوال الشهر.</p>
+    <div class="daily-grid">${dates.map(cell).join('')}</div>
+    <div style="margin-top:12px;font-size:13px;color:var(--text2)">مجموع الأيام المسجلة: <strong style="color:var(--gold2)">${fmtNum(sum)} ج.م</strong> (${Object.keys(own).length} يوم)</div></div>`;
 }
 
 function checkinsCardTop(){return''}
@@ -2229,8 +2238,11 @@ function bindEvents(){
   document.querySelectorAll('[data-payslip]').forEach(btn=>{btn.onclick=()=>printPayslip(btn.dataset.payslip)});
   // Daily sales
   document.getElementById('save-daily-btn')?.addEventListener('click',()=>{
-    const mk=monthKey(),daily={};
-    document.querySelectorAll('.daily-inp').forEach(i=>{const v=i.value.trim();if(v!==''&&+v>=0)daily[i.dataset.day]=+v});
+    const mk=monthKey(),daily={},shown=new Set();
+    // keep this month's older entries that are not on screen (saved before the 26 → 25 change)
+    document.querySelectorAll('.daily-inp').forEach(i=>shown.add(i.dataset.date));
+    Object.entries(dailyByDate(mk)).forEach(([iso,v])=>{if(!shown.has(iso))daily[iso]=v});
+    document.querySelectorAll('.daily-inp').forEach(i=>{const v=i.value.trim();if(v!==''&&+v>=0)daily[i.dataset.date]=+v});
     if(!monthlyData[mk])monthlyData[mk]={sales:0,gp:0,np:0,hours:{},empSales:{}};
     if(Object.keys(daily).length){monthlyData[mk].daily=daily;monthlyData[mk].sales=Object.values(daily).reduce((s,v)=>s+v,0)}else delete monthlyData[mk].daily;
     saveAll();render();showToast('تم حفظ المبيعات اليومية ✓ — الإجمالي تحدّث');
