@@ -106,6 +106,23 @@ alter table public.tg_links enable row level security;
 alter table public.tg_chats enable row level security;
 revoke all on public.tg_links, public.tg_chats from anon, authenticated;
 
+-- ---------------------------------------------------------------- owners in customer follow-ups
+-- Owners have no employee code (EK…). For customer follow-ups each owner gets one: "OWN-" + 8 characters of
+-- their account id, so they can be chosen as «الموظف المسؤول» and get the follow-up reminders.
+create or replace function public._crm_code(p public.profiles) returns text language sql immutable as
+$$ select coalesce(p.emp_id, case when p.role = 'owner' then 'OWN-' || left(replace(p.id::text, '-', ''), 8) end) $$;
+create or replace function public.crm_me_emp() returns text language sql stable security definer set search_path to 'public' as
+$$ select public._crm_code(p) from public.profiles p where p.id = auth.uid() $$;
+-- the owners, for the «الموظف المسؤول» lists (staff only)
+create or replace function public.crm_owner_list() returns jsonb language sql stable security definer set search_path to 'public' as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', public._crm_code(p), 'name', p.name) order by p.name), '[]'::jsonb)
+    from public.profiles p
+   where p.role = 'owner' and p.emp_id is null
+     and exists (select 1 from public.profiles me where me.id = auth.uid() and me.role in ('owner', 'senior', 'employee')) $$;
+revoke all on function public._crm_code(public.profiles) from public, anon, authenticated;
+revoke all on function public.crm_owner_list() from public, anon;
+grant execute on function public.crm_owner_list() to authenticated;
+
 -- ---------------------------------------------------------------- helpers (internal)
 create or replace function public._cairo_now() returns timestamp language sql stable as
 $$ select (now() at time zone 'Africa/Cairo') $$;
@@ -132,7 +149,9 @@ create or replace function public._notify_emp(p_emp text, p_branch text, p_kind 
                                               p_title text, p_body text, p_url text, p_ref text)
  returns void language sql security definer set search_path to 'public' as $$
   select public._notify_user(p.id, p_emp, p_branch, p_kind, p_title, p_body, p_url, p_ref)
-    from public.profiles p where p.emp_id = p_emp and p.role in ('employee', 'senior') $$;
+    from public.profiles p
+   where (p.emp_id = p_emp and p.role in ('employee', 'senior'))
+      or (p.role = 'owner' and public._crm_code(p) = p_emp and p_emp like 'OWN-%') $$;   -- an owner's follow-ups
 
 -- the supervisors of a branch + every owner (owners get a copy of everything the supervisors get)
 create or replace function public._notify_staff(p_branch text, p_kind text, p_title text, p_body text, p_url text, p_ref text)
@@ -248,7 +267,7 @@ begin
   for r in
     select f.assigned_emp emp, min(p.branch) branch,
            count(*) filter (where f.due_date = v_today) today, count(*) filter (where f.due_date < v_today) late
-      from public.crm_followups f join public.profiles p on p.emp_id = f.assigned_emp
+      from public.crm_followups f join public.profiles p on public._crm_code(p) = f.assigned_emp
      where f.status = 'open' and f.due_date <= v_today and f.assigned_emp is not null
      group by 1
   loop

@@ -42,9 +42,10 @@ language sql stable as $$ select (now() at time zone 'Africa/Cairo')::date $$;
 create or replace function crm_me_role() returns text
 language sql stable security definer set search_path = public as $$
   select role from profiles where id = auth.uid() $$;
+-- owners without an employee code get "OWN-…" (see _crm_code in supabase-notifications.sql)
 create or replace function crm_me_emp() returns text
 language sql stable security definer set search_path = public as $$
-  select emp_id from profiles where id = auth.uid() $$;
+  select coalesce(emp_id, case when role = 'owner' then 'OWN-' || left(replace(id::text, '-', ''), 8) end) from profiles where id = auth.uid() $$;
 create or replace function crm_me_name() returns text
 language sql stable security definer set search_path = public as $$
   select name from profiles where id = auth.uid() $$;
