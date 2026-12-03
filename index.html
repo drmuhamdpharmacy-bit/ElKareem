@@ -382,7 +382,7 @@ function clone(o){return JSON.parse(JSON.stringify(o))}
 function stableStr(v){if(v===null||typeof v!=='object')return JSON.stringify(v)??'null';if(Array.isArray(v))return'['+v.map(stableStr).join(',')+']';return'{'+Object.keys(v).sort().filter(k=>v[k]!==undefined&&typeof v[k]!=='function').map(k=>JSON.stringify(k)+':'+stableStr(v[k])).join(',')+'}'}
 function loginEmail(u){return u.trim().toLowerCase()+'@'+LOGIN_DOMAIN}
 function genPassword(){const c='abcdefghjkmnpqrstuvwxyz23456789';const a=new Uint32Array(8);crypto.getRandomValues(a);return Array.from(a,x=>c[x%c.length]).join('')}
-const ERR_AR={wrong_branch:'هذا الفرع ليس من الفروع التي تعمل بها',photo_required:'هذه المهمة تحتاج صورة إثبات — ارفع الصورة أولاً',username_taken:'اسم المستخدم مستخدم بالفعل',invalid_username:'اسم المستخدم: 3-30 حرفاً إنجليزياً صغيراً أو أرقام (a-z 0-9 . _ -)',password_too_short:'كلمة المرور يجب ألا تقل عن 6 أحرف',not_allowed:'غير مسموح لك بهذا الإجراء',cannot_delete_self:'لا يمكنك حذف حسابك',bad_image:'صيغة الصورة غير مدعومة',not_employee:'هذا الحساب غير مرتبط بموظف',branch_required:'اختر الفرع لهذا الحساب',bad_dates:'تواريخ غير صحيحة',not_found:'غير موجود'};
+const ERR_AR={owner_only:'هذا طلب مشرف — يوافق عليه أو يرفضه المالك فقط',wrong_branch:'هذا الفرع ليس من الفروع التي تعمل بها',photo_required:'هذه المهمة تحتاج صورة إثبات — ارفع الصورة أولاً',username_taken:'اسم المستخدم مستخدم بالفعل',invalid_username:'اسم المستخدم: 3-30 حرفاً إنجليزياً صغيراً أو أرقام (a-z 0-9 . _ -)',password_too_short:'كلمة المرور يجب ألا تقل عن 6 أحرف',not_allowed:'غير مسموح لك بهذا الإجراء',cannot_delete_self:'لا يمكنك حذف حسابك',bad_image:'صيغة الصورة غير مدعومة',not_employee:'هذا الحساب غير مرتبط بموظف',branch_required:'اختر الفرع لهذا الحساب',bad_dates:'تواريخ غير صحيحة',not_found:'غير موجود'};
 function errMsg(e){const m=(e&&(e.message||e.error_description))||String(e);for(const k in ERR_AR)if(m.includes(k))return ERR_AR[k];return m}
 
 let sb=null;
@@ -585,21 +585,41 @@ function quarterSalesSoFar(){const q=monthToQuarter(state.month),start={Q1:0,Q2:
 function currentUserCanUpload(){if(state.user.role==='owner')return true;const empId=state.user.empId;if(!empId)return false;const emp=empRecord(empId);return emp?!!emp.canUploadPhoto:false}
 function getTotalUnread(){if(state.user&&state.user.empId)return empMessages(state.user.empId).filter(m=>!m.read).length;return 0}
 
-function getKPI(empId,mk){
-  const w=kpiWeights,md=getMonthData(mk);
+// KPI = 8 parts, each marked out of 100 and counted by its weight («⭐ محرك KPI»).
+// The owner may set a part's mark by hand for one employee and month (monthly_data[mk].kpiEdit[emp][part]).
+const KPI_PARTS=[{k:'missions',l:'المهام'},{k:'hours',l:'حصة الساعات'},{k:'sales',l:'المبيعات الشخصية'},{k:'attendance',l:'الحضور'},{k:'punctuality',l:'الانضباط'},{k:'lateness',l:'إجمالي التأخير'},{k:'satisfaction',l:'متابعة العملاء (CRM)'},{k:'teamwork',l:'العمل الجماعي'}];
+function kpiEditsOf(empId,mk){return((getMonthData(mk).kpiEdit||{})[empId])||{}}
+function kpiBreakdown(empId,mk){
+  const w=kpiWeights,md=getMonthData(mk),n=employees.length||1,f=x=>fmtNum(Math.round(x*10)/10);
   const empHours=md.hours[empId]||0,totalHours=Object.values(md.hours||{}).reduce((s,h)=>s+h,0)||1;
-  const hoursScore=Math.min(100,(empHours/totalHours)*employees.length*100);
-  const att=getAttData(empId,mk);
-  const attScore=att.total>0?(att.onTime/att.total*100):75;
-  const punctScore=att.total>0?((1-(att.late/att.total))*100):80;
-  const totalLateH=att.lateHours+(att.lateMinutes/60);
-  const latenessScore=totalLateH>40?0:totalLateH>30?20:totalLateH>15?70:totalLateH>0?90:100;
+  const att=getAttData(empId,mk),totalLateH=att.lateHours+(att.lateMinutes/60);
   const empSales=(md.empSales||{})[empId]||0,totalES=Object.values(md.empSales||{}).reduce((s,v)=>s+v,0)||1;
-  const salesScore=empSales>0?Math.min(100,(empSales/totalES)*employees.length*80):50;
   const mis=(missions[mk]||[]).filter(m=>m.empId===empId&&m.score!==undefined);
-  const missionScore=mis.length>0?(mis.reduce((s,m)=>s+m.score,0)/mis.length):70;
-  const raw=hoursScore*(w.hours/100)+attScore*(w.attendance/100)+punctScore*(w.punctuality/100)+latenessScore*(w.lateness/100)+salesScore*(w.sales/100)+missionScore*(w.missions/100)+(CRM.kpiScore(empId,mk)??75)*(w.satisfaction/100)+80*(w.teamwork/100);
-  return Math.min(100,Math.max(0,Math.round(raw)));
+  const crmS=CRM.kpiScore(empId,mk),crmD=CRM.kpiDetail?CRM.kpiDetail(empId,mk):null;
+  const auto={
+    missions:mis.length?[mis.reduce((s,m)=>s+m.score,0)/mis.length,`متوسط تقييم ${mis.length} مهمة`]:[70,'لا توجد مهام مُقيَّمة هذا الشهر — درجة افتراضية'],
+    hours:[Math.min(100,(empHours/totalHours)*n*100),`${f(empHours)} ساعة — متوسط الفرع ${f(totalHours/n)} ساعة`],
+    sales:empSales>0?[Math.min(100,(empSales/totalES)*n*80),`${fmtNum(empSales)} ج.م — متوسط الفرع ${fmtNum(Math.round(totalES/n))} ج.م`]:[50,'لم تُسجَّل مبيعات شخصية — درجة افتراضية'],
+    attendance:att.total>0?[att.onTime/att.total*100,`${att.onTime} يوم في الموعد من ${att.total}`]:[75,'لا يوجد حضور بعد — درجة افتراضية'],
+    punctuality:att.total>0?[(1-(att.late/att.total))*100,`${att.late} يوم تأخير من ${att.total}`]:[80,'لا يوجد حضور بعد — درجة افتراضية'],
+    lateness:[totalLateH>40?0:totalLateH>30?20:totalLateH>15?70:totalLateH>0?90:100,totalLateH>0?`إجمالي التأخير ${att.lateHours}س ${att.lateMinutes}د`:'بدون تأخير'],
+    satisfaction:crmS!=null?[crmS,crmD?`${crmD.on_time||0} في موعدها، ${crmD.late||0} متأخرة، ${crmD.overdue||0} لم تُنفذ — من ${crmD.due||0} مستحقة`:'متابعات العملاء']:[75,'لا توجد متابعات مستحقة — درجة افتراضية'],
+    teamwork:[80,'ثابتة لكل الموظفين — يمكن للمالك تعديلها'],
+  };
+  const ed=kpiEditsOf(empId,mk);
+  const parts=KPI_PARTS.map(({k,l})=>{const[as,why]=auto[k],e=ed[k]&&isFinite(+ed[k].score)?ed[k]:null,sc=e?Math.min(100,Math.max(0,+e.score)):as,wt=+w[k]||0;
+    return{k,l,w:wt,auto:Math.round(as),s:Math.round(sc),why,pts:Math.round(sc*wt/100*10)/10,edit:e?{score:+e.score,note:e.note||'',by:e.by||'',at:e.at||''}:null}});
+  return{parts,score:Math.min(100,Math.max(0,Math.round(parts.reduce((t,p)=>t+p.s*p.w/100,0))))};
+}
+function getKPI(empId,mk){return kpiBreakdown(empId,mk).score}
+function kpiPartsTable(parts,canEdit){
+  return`<div class="table-wrap"><table><thead><tr><th>الجزء</th><th>الوزن</th><th>الدرجة /100</th><th>النقاط</th><th>على أي أساس</th>${canEdit?'<th>تعديل المالك</th>':''}</tr></thead><tbody>${parts.map(p=>`<tr>
+    <td style="font-weight:700;white-space:nowrap">${esc(p.l)}</td><td>${p.w}%</td>
+    <td style="font-weight:800;color:${kpiColor(p.s)}">${p.s}${p.edit?` <span class="badge badge-gold" title="${esc(`${p.edit.note} — ${p.edit.by}`)}">✏️ معدّلة</span><div style="font-size:11px;color:var(--text3);font-weight:500">التلقائي: ${p.auto}</div>`:''}</td>
+    <td style="font-weight:700">${(+p.pts).toFixed(1)}</td>
+    <td style="font-size:12px;color:var(--text2)">${esc(p.why)}${p.edit&&p.edit.note?`<div style="color:var(--gold2);margin-top:3px">✏️ ${esc(p.edit.note)}${p.edit.by?' — '+esc(p.edit.by):''}</div>`:''}</td>
+    ${canEdit?`<td style="white-space:nowrap"><button class="btn btn-ghost btn-xs" data-kpi-edit="${p.k}">✏️ تعديل</button>${p.edit?` <button class="btn btn-ghost btn-xs" style="color:var(--danger)" data-kpi-reset="${p.k}">↩︎ تلقائي</button>`:''}</td>`:''}</tr>`).join('')}
+    <tr style="background:var(--bg3)"><td style="font-weight:800">المجموع</td><td>${parts.reduce((t,p)=>t+p.w,0)}%</td><td></td><td style="font-weight:800">${parts.reduce((t,p)=>t+p.pts,0).toFixed(1)}</td><td colspan="${canEdit?2:1}" style="font-size:12px;color:var(--text2)">الدرجة النهائية = مجموع النقاط مقرّباً</td></tr></tbody></table></div>`;
 }
 
 // ══════════════════════════════════════════════
@@ -753,7 +773,7 @@ function empMonthStats(emp,mk){
   const md=getMonthData(mk),commData=calcCommission(md.sales||0,mk),hrs=(md.hours||{})[emp.id]||0,sal=calcSalary(emp,hrs);
   const comm=emp.commPct>0?commData.pool*(emp.commPct/100):0,{total:bt}=getEmpBonuses(emp.id,mk),{total:pt}=getEmpPenalties(emp.id,mk);
   const a=autoAtt(emp.id,mk),fp=forgotPenalty(emp,a,branchCfg(),isWaived(emp.id,mk)),lp=latePenalty(emp,a,branchCfg(),isWaived(emp.id,mk)),w=getEmpWithdrawals(emp.id,mk),wd=w.total;
-  return{hrs,sal,comm,bt,pt,wd,wdList:w.list.map(x=>({date:x.date,type:x.type,amount:+x.amount,note:x.note||''})),ptManual:pt-fp.amount-lp.amount,forgotWaived:isWaived(emp.id,mk),ptDays:dayPen(emp.id,mk).days,ptDayAmt:dayPen(emp.id,mk).amt,net:sal+comm+bt-pt-wd,kpi:getKPI(emp.id,mk),att:getAttData(emp.id,mk),empSales:(md.empSales||{})[emp.id]||0,salesPct:salesShare(md,emp.id),commOff:!!commData.off,lateExcused:excusesOf(emp.id,mk).map(x=>({date:x.date,note:x.note||''})),lateWaived:lateWaivedOf(emp.id,mk).map(x=>({date:x.date})),lateFree:lateFreeOf(mk).map(x=>({date:x.date,note:x.note||''})),badges:empBadges(emp.id,mk).map(x=>{const b=badgeOf(x);return{k:b.k,icon:b.icon,name:b.name,desc:b.desc,note:x.note||''}}),commRate:commData.rate,auto:!!a,forgotPen:fp,forgotWaived:fp.waived};
+  return{hrs,sal,comm,bt,pt,wd,wdList:w.list.map(x=>({date:x.date,type:x.type,amount:+x.amount,note:x.note||''})),ptManual:pt-fp.amount-lp.amount,forgotWaived:isWaived(emp.id,mk),ptDays:dayPen(emp.id,mk).days,ptDayAmt:dayPen(emp.id,mk).amt,net:sal+comm+bt-pt-wd,kpi:getKPI(emp.id,mk),kpiParts:kpiBreakdown(emp.id,mk).parts.map(({k,l,w,s,auto,why,pts,edit})=>({k,l,w,s,auto,why,pts,edit:edit?{note:edit.note}:null})),att:getAttData(emp.id,mk),empSales:(md.empSales||{})[emp.id]||0,salesPct:salesShare(md,emp.id),commOff:!!commData.off,lateExcused:excusesOf(emp.id,mk).map(x=>({date:x.date,note:x.note||''})),lateWaived:lateWaivedOf(emp.id,mk).map(x=>({date:x.date})),lateFree:lateFreeOf(mk).map(x=>({date:x.date,note:x.note||''})),badges:empBadges(emp.id,mk).map(x=>{const b=badgeOf(x);return{k:b.k,icon:b.icon,name:b.name,desc:b.desc,note:x.note||''}}),commRate:commData.rate,auto:!!a,forgotPen:fp,forgotWaived:fp.waived};
 }
 // employee's share of the branch's total sales for the month (0 when the employee has no sales entered)
 function salesShare(md,empId){const es=(md.empSales||{})[empId]||0,tot=(md.sales||0)||Object.values(md.empSales||{}).reduce((t,v)=>t+(+v||0),0);return es>0&&tot>0?Math.round(es/tot*1000)/10:0}
@@ -1318,8 +1338,8 @@ function renderKPI(){
     <div class="grid-3" style="margin-bottom:12px">${[{k:'hours',l:'حصة الساعات'},{k:'attendance',l:'الحضور'},{k:'punctuality',l:'الانضباط'},{k:'lateness',l:'إجمالي التأخير'},{k:'sales',l:'المبيعات الشخصية'},{k:'missions',l:'المهام'},{k:'satisfaction',l:'متابعة العملاء (CRM)'},{k:'teamwork',l:'العمل الجماعي'}].map(ww=>`<div class="card-sm" style="text-align:center"><div style="font-size:11px;color:var(--text2);margin-bottom:4px">${ww.l}</div><div style="font-size:22px;font-weight:800;color:var(--accent3)" id="kw-display-${ww.k}">${w[ww.k]||0}%</div><input type="range" min="0" max="40" value="${w[ww.k]||0}" class="kpi-weight-inp" data-key="${ww.k}" style="margin-top:6px;width:100%;accent-color:var(--accent)"></div>`).join('')}</div>
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><span style="font-size:13px;color:var(--text2)">المجموع: <strong id="kpi-weight-total" style="color:${totalW===100?'var(--success)':'var(--danger)'}">${totalW}%</strong> ${totalW!==100?'⚠️ يجب أن يساوي 100%':''}</span></div></div>
   <div class="card"><div class="section-header"><h3>📊 درجات KPI التلقائية — ${MONTHS_AR[state.month]} ${state.year}</h3></div>
-    <div class="table-wrap"><table><thead><tr><th>الموظف</th><th>الدرجة</th><th>التصنيف</th><th>مبيعاته</th><th>التأخير الكلي</th><th>شريط الأداء</th></tr></thead>
-    <tbody>${employees.map(e=>{const score=getKPI(e.id,mk),att=getAttData(e.id,mk),mdx=getMonthData(),empS=(mdx.empSales||{})[e.id]||0,lateH=att.lateHours+(att.lateMinutes/60);return`<tr><td style="font-weight:700">${e.name}</td><td style="font-size:22px;font-weight:800;color:${kpiColor(score)}">${score}</td><td><span class="badge" style="background:${kpiColor(score)}22;color:${kpiColor(score)}">${kpiLabel(score)}</span></td><td style="color:var(--gold2)">${empS>0?fmtNum(empS)+' ج.م':'—'}</td><td style="color:${lateH>30?'var(--danger)':lateH>15?'var(--warn)':'var(--success)'}">${att.lateHours}س ${att.lateMinutes}د</td><td style="min-width:120px"><div class="kpi-bar"><div class="kpi-fill" style="width:${score}%;background:${kpiColor(score)}"></div></div></td></tr>`}).join('')}</tbody></table></div>
+    <div class="table-wrap"><table><thead><tr><th>الموظف</th><th>الدرجة</th><th>التصنيف</th><th>مبيعاته</th><th>التأخير الكلي</th><th>شريط الأداء</th><th></th></tr></thead>
+    <tbody>${employees.map(e=>{const score=getKPI(e.id,mk),att=getAttData(e.id,mk),mdx=getMonthData(),empS=(mdx.empSales||{})[e.id]||0,lateH=att.lateHours+(att.lateMinutes/60);return`<tr><td style="font-weight:700">${e.name}</td><td style="font-size:22px;font-weight:800;color:${kpiColor(score)}">${score}</td><td><span class="badge" style="background:${kpiColor(score)}22;color:${kpiColor(score)}">${kpiLabel(score)}</span></td><td style="color:var(--gold2)">${empS>0?fmtNum(empS)+' ج.م':'—'}</td><td style="color:${lateH>30?'var(--danger)':lateH>15?'var(--warn)':'var(--success)'}">${att.lateHours}س ${att.lateMinutes}د</td><td style="min-width:120px"><div class="kpi-bar"><div class="kpi-fill" style="width:${score}%;background:${kpiColor(score)}"></div></div></td><td style="white-space:nowrap"><button class="btn btn-ghost btn-sm" data-kpi-detail="${esc(e.id)}">🔍 تفاصيل</button>${Object.keys(kpiEditsOf(e.id,mk)).length?' <span class="badge badge-gold" title="فيها جزء معدّل يدوياً">✏️</span>':''}</td></tr>`}).join('')}</tbody></table></div>
   </div>`;
 }
 
@@ -1469,7 +1489,7 @@ function renderMyPerfOne(empId,noCrm){
     <div class="stat-card"><div class="sc-label">المكافآت</div><div class="sc-val" style="color:var(--success)">${sgn(bt,'+')}<span style="font-size:11px"> ج.م</span></div></div>
     <div class="stat-card"><div class="sc-label">صافي الراتب</div><div class="sc-val" style="color:var(--gold2);font-size:20px">${fmtNum(net,2)}<span style="font-size:11px"> ج.م</span></div></div>
   </div>
-  <div class="grid-2"><div class="card"><h3 style="margin-bottom:16px">📊 درجة KPI</h3><div style="text-align:center;padding:16px"><div style="font-size:64px;font-weight:800;color:${kpiColor(kpiScore)}">${kpiScore}</div><div style="font-size:16px;color:var(--text2);margin-top:4px">${kpiLabel(kpiScore)}</div><div class="kpi-bar" style="margin-top:16px"><div class="kpi-fill" style="width:${kpiScore}%;background:${kpiColor(kpiScore)}"></div></div></div></div>
+  <div class="grid-2"><div class="card"><h3 style="margin-bottom:16px">📊 درجة KPI</h3><div style="text-align:center;padding:16px"><div style="font-size:64px;font-weight:800;color:${kpiColor(kpiScore)}">${kpiScore}</div><div style="font-size:16px;color:var(--text2);margin-top:4px">${kpiLabel(kpiScore)}</div><div class="kpi-bar" style="margin-top:16px"><div class="kpi-fill" style="width:${kpiScore}%;background:${kpiColor(kpiScore)}"></div></div></div>${(st.kpiParts||[]).length?`<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:700;font-size:13px;color:var(--accent3)">🔍 كيف حُسبت هذه الدرجة؟</summary><div style="margin-top:10px">${kpiPartsTable(st.kpiParts,false)}</div></details>`:''}</div>
   <div class="card"><h3 style="margin-bottom:14px">📋 ملخص الأداء</h3>${[['سعر الساعة',fmtNum(+emp.hourRate||0)],['الراتب الأساسي',fmtNum(sal,2)+' ج.م'],...(showComm?[['العمولة ('+emp.commPct+'%)',fmtNum(comm,2)+' ج.م']]:[]),...(empSales>0?[['مبيعاتك الشخصية',fmtNum(empSales)+' ج.م'],...(st.salesPct>0?[['نسبتك من إجمالي المبيعات',fmtNum(st.salesPct,1)+'%']]:[])]:[]),['ساعات العمل'+(st.auto?' (تلقائي)':''),fmtNum(hrs,2)+' ساعة'],['أيام الحضور',(att.total||0)+' يوم'],['أيام في الموعد',att.onTime+' يوم'],['أيام متأخر',att.late+' يوم'],['إجمالي التأخير',`${att.lateHours}س ${att.lateMinutes}د`],...(st.auto?[['نسيان الانصراف',`${st.forgotPen?.count||0} مرة (المسموح ${branchCfg().free_forgets})`]]:[]),['المكافآت',sgn(bt,'+')+' ج.م'],['الجزاءات',penShow(pt,st.ptDays,st.ptDayAmt)],['المسحوبات',sgn(wd,'-',2)+' ج.م'],['صافي الراتب',fmtNum(net,2)+' ج.م']].map(([k,v])=>`<div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border);font-size:13px"><span style="color:var(--text2)">${k}</span><span style="font-weight:700">${v}</span></div>`).join('')}</div></div>
   ${myBadgesCard(empId,st.badges||[])}
   ${wdList.length?`<div class="card" style="margin-top:16px"><div class="section-header"><h3>🛒 المسحوبات — ${MONTHS_AR[state.month]}</h3><span class="badge badge-red">\u200E-${fmtNum(wd,2)} ج.م</span></div><div class="table-wrap"><table><thead><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>ملاحظة</th></tr></thead><tbody>${[...wdList].sort((x,y)=>x.date<y.date?-1:1).map(x=>`<tr><td style="white-space:nowrap">${esc(x.date)}</td><td>${esc(x.type)}</td><td style="color:var(--danger);font-weight:700">${fmtNum(x.amount,2)} ج.م</td><td style="font-size:12px;color:var(--text2)">${esc(x.note||'')}</td></tr>`).join('')}</tbody></table></div></div>`:''}`+(noCrm?'':CRM.perfCard(empId));
@@ -1820,12 +1840,14 @@ function addExcuse(empId,date,info){const mk=payMonthKeyOf(date);excuseBranches(
   const d=md[mk]||(md[mk]={sales:0,gp:0,np:0,hours:{},empSales:{}}),le=d.lateExcuse||(d.lateExcuse={}),list=le[empId]||(le[empId]=[]);
   if(!list.some(x=>x.date===date))list.push({date,...info})})}
 function removeExcuse(empId,date){const mk=payMonthKeyOf(date);excuseBranches(empId).forEach(b=>{const d=mdOf(b)[mk];const le=d&&d.lateExcuse;if(le&&le[empId]){le[empId]=le[empId].filter(x=>x.date!==date);if(!le[empId].length)delete le[empId]}})}
+// a supervisor's own request (day off / late permission): decided by an owner only (supabase-owner-only.sql)
+function supReq(r){return !!r&&(r.emp_id===state.user?.empId||(users||[]).some(u=>u.role==='senior'&&u.empId===r.emp_id))}
 function leaveDays(r){return Math.round((new Date(r.to_date)-new Date(r.from_date))/86400000)+1}
 function leaveStatusBadge(s){return s==='approved'?'<span class="badge badge-green">✅ موافق عليها</span>':s==='rejected'?'<span class="badge badge-red">❌ مرفوضة</span>':'<span class="badge badge-gold">⏳ في الانتظار</span>'}
 function renderLeaves(){
   const rows=lazy('leaves',state.branch,loadLeaves);if(!rows)return loadingHTML;
   const pend=rows.filter(r=>r.status==='pending'),done=rows.filter(r=>r.status!=='pending');
-  const row=r=>`<div class="card-sm" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><div style="font-weight:800">${esc(r.emp_name||r.emp_id)} <span style="font-weight:500;color:var(--text2);font-size:12px">— ${r.kind===LATE_KIND?'⏰ ':''}${esc(r.kind||'')}</span></div>${r.kind===LATE_KIND?`<div style="font-size:13px;margin-top:3px">${fmtDay(r.from_date)} <span style="color:var(--text3)">(${esc(r.from_date)})</span> · ${(u=>`<span style="color:${u>=LATE_WARN?'var(--danger)':'var(--text2)'};font-weight:${u>=LATE_WARN?800:400}">${u>=LATE_WARN?'⚠️ ':''}استخدم ${u} أذونات في ${mkLabel(payMonthKeyOf(r.from_date))}${u>=LATE_WARN?` (أكثر من ${LATE_WARN})`:''}</span>`)(excusesOf(r.emp_id,payMonthKeyOf(r.from_date)).length)}</div>`:`<div style="font-size:13px;margin-top:3px">${esc(r.from_date)} ← ${esc(r.to_date)} <span style="color:var(--text3)">(${leaveDays(r)} يوم)</span></div>`}${r.note?`<div style="font-size:12px;color:var(--text2);margin-top:3px">${esc(r.note)}</div>`:''}${r.decided_by?`<div style="font-size:11px;color:var(--text3);margin-top:3px">بواسطة: ${esc(r.decided_by)}</div>`:''}${r.status==='rejected'&&r.decision_note?`<div style="font-size:12px;color:var(--danger);margin-top:3px;font-weight:700">سبب الرفض: ${esc(r.decision_note)}</div>`:''}</div><div style="display:flex;gap:6px;align-items:center">${r.status==='pending'?`<button class="btn btn-success btn-sm" data-leave-ok="${r.id}">✅ موافقة</button><button class="btn btn-danger btn-sm" data-leave-no="${r.id}">❌ رفض</button>`:`${leaveStatusBadge(r.status)}<button class="btn btn-ghost btn-xs" data-leave-reset="${r.id}" title="إعادة للانتظار">↩️</button>`}</div></div>`;
+  const row=r=>`<div class="card-sm" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><div style="font-weight:800">${esc(r.emp_name||r.emp_id)} <span style="font-weight:500;color:var(--text2);font-size:12px">— ${r.kind===LATE_KIND?'⏰ ':''}${esc(r.kind||'')}</span></div>${r.kind===LATE_KIND?`<div style="font-size:13px;margin-top:3px">${fmtDay(r.from_date)} <span style="color:var(--text3)">(${esc(r.from_date)})</span> · ${(u=>`<span style="color:${u>=LATE_WARN?'var(--danger)':'var(--text2)'};font-weight:${u>=LATE_WARN?800:400}">${u>=LATE_WARN?'⚠️ ':''}استخدم ${u} أذونات في ${mkLabel(payMonthKeyOf(r.from_date))}${u>=LATE_WARN?` (أكثر من ${LATE_WARN})`:''}</span>`)(excusesOf(r.emp_id,payMonthKeyOf(r.from_date)).length)}</div>`:`<div style="font-size:13px;margin-top:3px">${esc(r.from_date)} ← ${esc(r.to_date)} <span style="color:var(--text3)">(${leaveDays(r)} يوم)</span></div>`}${r.note?`<div style="font-size:12px;color:var(--text2);margin-top:3px">${esc(r.note)}</div>`:''}${r.decided_by?`<div style="font-size:11px;color:var(--text3);margin-top:3px">بواسطة: ${esc(r.decided_by)}</div>`:''}${r.status==='rejected'&&r.decision_note?`<div style="font-size:12px;color:var(--danger);margin-top:3px;font-weight:700">سبب الرفض: ${esc(r.decision_note)}</div>`:''}</div><div style="display:flex;gap:6px;align-items:center">${supReq(r)&&!isOwner()?`<span class="badge badge-blue">👔 طلب مشرف — قرار المالك فقط</span>`:''}${supReq(r)&&isOwner()?'<span class="badge badge-blue">👔 طلب مشرف</span>':''}${r.status==='pending'&&!(supReq(r)&&!isOwner())?`<button class="btn btn-success btn-sm" data-leave-ok="${r.id}">✅ موافقة</button><button class="btn btn-danger btn-sm" data-leave-no="${r.id}">❌ رفض</button>`:`${leaveStatusBadge(r.status)}${supReq(r)&&!isOwner()?'':`<button class="btn btn-ghost btn-xs" data-leave-reset="${r.id}" title="إعادة للانتظار">↩️</button>`}`}</div></div>`;
   return`${fixRequestsCard()}${lateExcusesCard()}<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>🌴 طلبات إجازة في الانتظار</h3><span class="badge badge-gold">${pend.length}</span></div>${pend.length?pend.map(row).join(''):'<p style="color:var(--text3)">لا توجد طلبات جديدة</p>'}</div>
   <div class="card"><h3 style="margin-bottom:12px">📋 السابقة</h3>${done.length?done.map(row).join(''):'<p style="color:var(--text3)">لا يوجد</p>'}</div>`;
 }
@@ -2091,6 +2113,17 @@ function renderModal(){
   } else if(m.type==='add-mission'){
     const ca=state.user.role==='owner'?employees:employees.filter(e=>e.id!==state.user.empId);   // a supervisor: everyone in the branch except themselves
     content=`<div class="modal-header"><h3>🎯 إضافة مهمة جديدة</h3><button class="modal-close" id="modal-cancel">✕</button></div><div class="form-group"><label>الموظف</label><select id="modal-emp">${ca.map(e=>`<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></div><div class="form-row"><div class="form-group"><label>عنوان المهمة</label><input id="modal-title" type="text"></div><div class="form-group"><label>يبدأ يوم</label><input type="date" id="modal-start" value="${todayCairo()}"></div><div class="form-group"><label>آخر موعد للإنجاز</label><input type="date" id="modal-due" value="${defaultTaskDue()}"></div></div><div class="form-group"><label>التفاصيل</label><textarea id="modal-desc" rows="3"></textarea></div><label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:14px;padding:10px 12px;background:var(--bg3);border-radius:8px;cursor:pointer;font-size:13px"><input type="checkbox" id="modal-photo-req" style="width:auto;margin-top:3px"><span><strong>📷 صورة إثبات إلزامية</strong><br><span style="color:var(--text2);font-size:12px">لا يستطيع الموظف إتمام المهمة إلا بعد تصوير ما قام به (مثل الترتيب والتنظيف)</span></span></label><div class="form-group"><label>صورة المهمة (اختياري — حتى 15MB)</label><div class="img-upload-area" id="img-drop-area" onclick="document.getElementById('mission-img-input').click()"><div id="img-preview-wrap">${_pendingImg?`<img src="${_pendingImg}" style="width:100%;max-height:180px;object-fit:cover;border-radius:8px"><div style="font-size:12px;color:var(--success);margin-top:6px;font-weight:700">✅ تم تحميل الصورة</div>`:`<div style="font-size:32px;margin-bottom:6px">📷</div><div style="font-size:13px">اضغط أو اسحب صورة هنا</div>`}</div></div><input type="file" id="mission-img-input" accept="image/*" capture="environment" style="display:none"><input type="file" id="mission-img-gallery" accept="image/*" style="display:none"><div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="btn btn-ghost btn-sm" style="flex:1" onclick="document.getElementById('mission-img-input').click()">📷 الكاميرا</button><button type="button" class="btn btn-ghost btn-sm" style="flex:1" onclick="document.getElementById('mission-img-gallery').click()">🖼️ من المعرض</button></div></div><div class="modal-footer"><button class="btn btn-ghost" id="modal-cancel-2">إلغاء</button><button class="btn btn-primary" id="modal-save">💾 حفظ</button></div>`;
+  } else if(m.type==='kpi-detail'){
+    const e=employees.find(x=>x.id===m.empId)||{name:m.empId},mk=monthKey(),bd=kpiBreakdown(m.empId,mk),own=isOwner();
+    const ep=m.part&&bd.parts.find(p=>p.k===m.part);
+    content=`<div class="modal-header"><h3>🔍 KPI — ${esc(e.name)} — ${MONTHS_AR[state.month]} ${state.year}</h3><button class="modal-close" id="modal-cancel">✕</button></div>
+      <div style="display:flex;align-items:center;gap:14px;margin-bottom:12px"><div style="font-size:40px;font-weight:800;color:${kpiColor(bd.score)}">${bd.score}</div><div style="color:var(--text2)">${kpiLabel(bd.score)}<div style="font-size:12px">الأوزان من أعلى صفحة «محرك KPI»${own?' — يمكنك تعديل درجة أي جزء لهذا الموظف في هذا الشهر':''}</div></div></div>
+      ${kpiPartsTable(bd.parts,own)}
+      ${own&&ep?`<div style="background:var(--bg3);border-radius:10px;padding:12px;margin-top:12px"><div style="font-weight:800;margin-bottom:8px">✏️ تعديل «${esc(ep.l)}» — التلقائي ${ep.auto}/100</div>
+        <div class="form-row"><div class="form-group"><label>الدرجة الجديدة (0 – 100)</label><input type="number" id="kpi-ed-score" min="0" max="100" value="${ep.edit?ep.edit.score:ep.s}"></div>
+        <div class="form-group"><label>السبب (يظهر للموظف)</label><input id="kpi-ed-note" maxlength="150" value="${esc(ep.edit?.note||'')}" placeholder="مثال: تعاون ممتاز مع الزملاء في الجرد"></div></div>
+        <div style="display:flex;gap:8px"><button class="btn btn-primary btn-sm" id="kpi-ed-save">💾 حفظ التعديل</button><button class="btn btn-ghost btn-sm" id="kpi-ed-cancel">إلغاء</button></div></div>`:''}
+      <div class="modal-footer"><button class="btn btn-primary" id="modal-cancel-2">تم</button></div>`;
   } else if(m.type==='postpone-mission'){
     const{start,due}=missionDates(m.mission),t=todayCairo();
     content=`<div class="modal-header"><h3>⏸ تأجيل المهمة</h3><button class="modal-close" id="modal-cancel">✕</button></div>
@@ -2169,7 +2202,7 @@ function renderModal(){
   }
   if(String(m.type).startsWith('crm-'))content=CRM.modal(m); // CRM
   if(String(m.type).startsWith('fin-'))content=FIN.modal(m); // المالية
-  return`<div class="modal-overlay" id="modal-overlay"><div class="modal">${content}</div></div>`;
+  return`<div class="modal-overlay" id="modal-overlay"><div class="modal"${m.type==='kpi-detail'?' style="max-width:920px"':''}>${content}</div></div>`;
 }
 
 // ══════════════════════════════════════════════
@@ -2446,6 +2479,7 @@ function bindEvents(){
     _pendingImg=null;state.modal={type:'add-mission'};render();
     setTimeout(()=>bindImgInput('mission-img-input','img-preview-wrap','owner'),50);
   });
+  document.querySelectorAll('[data-kpi-detail]').forEach(btn=>{btn.onclick=()=>{state.modal={type:'kpi-detail',empId:btn.dataset.kpiDetail};render()}});
   document.querySelectorAll('[data-postpone-mission]').forEach(btn=>{btn.onclick=()=>{const mission=Object.values(missions).flat().find(m=>m&&m.id===btn.dataset.postponeMission);if(mission){state.modal={type:'postpone-mission',mission};render()}}});
   document.querySelectorAll('[data-score-mission]').forEach(btn=>{btn.onclick=()=>{const mk=monthKey(),mission=(missions[mk]||[]).find(m=>m.id===btn.dataset.scoreMission);state.modal={type:'score-mission',mission};render()}});
   document.querySelectorAll('[data-del-mission]').forEach(btn=>{btn.onclick=()=>{const mk=monthKey();missions[mk]=(missions[mk]||[]).filter(m=>m.id!==btn.dataset.delMission);saveAll();render()}});
@@ -2609,6 +2643,7 @@ function bindEvents(){
       document.getElementById('modal-save')?.addEventListener('click',()=>{
         const empId=document.getElementById('modal-emp').value,date=document.getElementById('exc-date').value,note=document.getElementById('exc-note').value.trim();
         if(!empId||!date){showToast('اختر الموظف واليوم','error');return}
+        if(!isOwner()&&empId===state.user.empId){showToast('لا يمكنك إعفاء تأخيرك بنفسك — يقرره المالك','error');return}
         const mk=payMonthKeyOf(date);
         if(excusesOf(empId,mk).some(x=>x.date===date)){showToast('يوجد إذن لهذا اليوم بالفعل','error');return}
         if(excusesOf(empId,mk).length>=LATE_MAX){showToast(`وصل هذا الموظف للحد الأقصى (${LATE_MAX} أذونات) في ${mkLabel(mk)}`,'error');return}
@@ -2637,6 +2672,24 @@ function bindEvents(){
         missions[mk].push({id:Date.now().toString(),empId:document.getElementById('modal-emp').value,title,desc:document.getElementById('modal-desc').value,start,due,week:Math.min(4,Math.floor((Date.parse(start)-Date.parse(payPeriod(...mk.split('-').map(Number)).from))/6048e5)+1),assignedBy:state.user.name,completed:false,seenByEmployee:false,imageData:_pendingImg||null,employeeImageData:null,photoRequired:!!document.getElementById('modal-photo-req')?.checked});
         {const nm=missions[mk][missions[mk].length-1];NOTIF.send(nm.empId,'task','🎯 مهمة جديدة',`${title} — آخر موعد ${fmtDM(due)}${nm.photoRequired?' — تحتاج صورة إثبات 📷':''}`,'?p=mymissions','task:'+nm.id)}
         _pendingImg=null;saveAll();state.modal=null;render();showToast(mk===monthKey()?'تم إضافة المهمة ✓':`تم إضافة المهمة ✓ — في شهر ${mkLabel(mk)} (حسب يوم البداية)`);
+      });
+    } else if(mm.type==='kpi-detail'){
+      const mk=monthKey(),setEdit=(part,val)=>{
+        if(!isOwner())return;
+        const md=monthlyData[mk]||(monthlyData[mk]={}),ke=md.kpiEdit||(md.kpiEdit={}),me=ke[mm.empId]||(ke[mm.empId]={});
+        if(val)me[part]=val;else delete me[part];
+        if(!Object.keys(me).length)delete ke[mm.empId];
+        saveAll();
+      };
+      document.querySelectorAll('[data-kpi-edit]').forEach(b=>b.onclick=()=>{state.modal={...mm,part:b.dataset.kpiEdit};render();setTimeout(()=>document.getElementById('kpi-ed-score')?.focus(),50)});
+      document.querySelectorAll('[data-kpi-reset]').forEach(b=>b.onclick=()=>{if(!confirm('إرجاع هذا الجزء للحساب التلقائي؟'))return;setEdit(b.dataset.kpiReset,null);state.modal={...mm,part:null};render();showToast('رجع للحساب التلقائي ✓')});
+      document.getElementById('kpi-ed-cancel')?.addEventListener('click',()=>{state.modal={...mm,part:null};render()});
+      document.getElementById('kpi-ed-save')?.addEventListener('click',()=>{
+        const raw=document.getElementById('kpi-ed-score').value,v=+raw,note=document.getElementById('kpi-ed-note').value.trim();
+        if(raw===''||!isFinite(v)||v<0||v>100){showToast('اكتب درجة من 0 إلى 100','error');return}
+        if(!note){showToast('اكتب سبب التعديل','error');return}
+        setEdit(mm.part,{score:Math.round(v),note,by:state.user.name,at:new Date().toISOString()});
+        state.modal={...mm,part:null};render();showToast('تم تعديل الدرجة ✓');
       });
     } else if(mm.type==='postpone-mission'){
       document.getElementById('modal-save')?.addEventListener('click',()=>{
