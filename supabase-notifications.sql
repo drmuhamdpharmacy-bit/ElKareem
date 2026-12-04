@@ -17,7 +17,7 @@ begin
   select role, branch into v_role, v_branch from public.profiles where id = auth.uid();
   select * into v_req from public.leave_requests where id = p_id;
   if v_req.id is null then raise exception 'not_found'; end if;
-  -- the owner, or a supervisor of the request's branch
+  -- the owner, or a supervisor of the requests branch
   if not (v_role = 'owner' or (v_role = 'senior' and v_req.branch = v_branch)) then raise exception 'not_allowed'; end if;
   update public.leave_requests set decision_note = nullif(btrim(coalesce(p_note, '')), '') where id = p_id;
 end $function$;
@@ -151,7 +151,7 @@ create or replace function public._notify_emp(p_emp text, p_branch text, p_kind 
   select public._notify_user(p.id, p_emp, p_branch, p_kind, p_title, p_body, p_url, p_ref)
     from public.profiles p
    where (p.emp_id = p_emp and p.role in ('employee', 'senior'))
-      or (p.role = 'owner' and public._crm_code(p) = p_emp and p_emp like 'OWN-%') $$;   -- an owner's follow-ups
+      or (p.role = 'owner' and public._crm_code(p) = p_emp and p_emp like 'OWN-%') $$;   -- follow-ups of an owner
 
 -- the supervisors of a branch + every owner (owners get a copy of everything the supervisors get)
 create or replace function public._notify_staff(p_branch text, p_kind text, p_title text, p_body text, p_url text, p_ref text)
@@ -209,7 +209,7 @@ begin
     p_ref, p_kind in ('task', 'task_score'), p_emp);
 end $$;
 
--- an employee's name from the branch list
+-- an employees name from the branch list
 create or replace function public._emp_label(p_branch text, p_emp text) returns text language sql stable
  security definer set search_path to 'public' as $$
   select coalesce((select e ->> 'name' from public.app_store s, jsonb_array_elements(s.data) e
@@ -293,7 +293,7 @@ end $$;
 create or replace function public._notif_daily() returns void language plpgsql security definer set search_path to 'public' as $$
 declare
   v_today date := public._cairo_now()::date;
-  v_sat   date := v_today - ((extract(dow from v_today)::int + 1) % 7);   -- this week's Saturday
+  v_sat   date := v_today - ((extract(dow from v_today)::int + 1) % 7);   -- this weeks Saturday
   r record;
   v_mk text;
 begin
@@ -481,7 +481,7 @@ exception when others then null; end $$;
 -- ════════════════════════════════════════════════════════════════════
 -- 3. Telegram — called by the app
 -- ════════════════════════════════════════════════════════════════════
--- a one-time code + the bot's username (the app opens t.me/<bot>?start=<code>)
+-- a one-time code + the bots username (the app opens t.me/<bot>?start=<code>)
 create or replace function public.tg_link_start(p_site text default null) returns jsonb
  language plpgsql security definer set search_path to 'public' as $$
 declare v_bot text := (select v from public.notif_private where k = 'tg_bot'); v_code text;

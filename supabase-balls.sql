@@ -8,9 +8,9 @@
 --  🟡 gold   — 1st in the branch KPI for the pay month, or given by an owner → 200 EGP, or cancels up to 3 lateness days
 --  At most 2 of a colour per pay month (hand-given ones not counted); a ball expires 60 days after it is earned.
 --
---  Who earned what is worked out by the owner's app from attendance, tasks and KPI (the same data the
+--  Who earned what is worked out by the owners app from attendance, tasks and KPI (the same data the
 --  payslips use) and saved here (ball_state). Employees ask to use a ball; only an owner approves.
---  An approved bonus / cancelled lateness is applied by the app to that month's payslip.
+--  An approved bonus / cancelled lateness is applied by the app to that months payslip.
 -- ════════════════════════════════════════════════════════════════════
 create table if not exists public.ball_state (
   emp_id     text primary key,
@@ -28,7 +28,7 @@ create table if not exists public.ball_requests (
   days        text[] not null default '{}',  -- the lateness days to cancel (use = late)
   amount      numeric not null default 0,    -- the bonus (use = bonus)
   status      text not null default 'pending',  -- pending / approved / rejected
-  note        text,                          -- the owner's reason (rejection)
+  note        text,                          -- the owners reason (rejection)
   created_at  timestamptz not null default now(),
   decided_at  timestamptz,
   decided_by  text
@@ -54,7 +54,7 @@ $$ select * from public.profiles where id = auth.uid() $$;
 create or replace function public._ball_color(c text) returns text language sql immutable as
 $$ select case c when 'G' then '🟢 الكرة الخضراء' when 'B' then '🔵 الكرة الزرقاء' when 'Y' then '🟡 الكرة الذهبية' else c end $$;
 
--- the owner's app saves who has which ball; new balls → a notification to the employee
+-- the owners app saves who has which ball; new balls → a notification to the employee
 create or replace function public.ball_state_save(p_state jsonb) returns void
  language plpgsql security definer set search_path to 'public' as $$
 declare me public.profiles := public._ball_me(); k text; v jsonb; b jsonb; old jsonb;
@@ -77,7 +77,7 @@ begin
   delete from public.ball_state where not p_state ? emp_id;
 end $$;
 
--- my balls (employee / supervisor): what the owner's app saved + my requests
+-- my balls (employee / supervisor): what the owners app saved + my requests
 create or replace function public.my_balls() returns jsonb
  language sql stable security definer set search_path to 'public' as $$
   select jsonb_build_object(
