@@ -17,6 +17,7 @@
 <script src="custstaff.js"></script> <!-- طلبات العملاء (تطبيق العملاء) -->
 <script src="finance.js"></script> <!-- المالية: للمالك فقط -->
 <script src="notify.js"></script> <!-- الإشعارات -->
+<script src="balls.js"></script> <!-- كرات الكريم 🎱 -->
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -382,7 +383,7 @@ function clone(o){return JSON.parse(JSON.stringify(o))}
 function stableStr(v){if(v===null||typeof v!=='object')return JSON.stringify(v)??'null';if(Array.isArray(v))return'['+v.map(stableStr).join(',')+']';return'{'+Object.keys(v).sort().filter(k=>v[k]!==undefined&&typeof v[k]!=='function').map(k=>JSON.stringify(k)+':'+stableStr(v[k])).join(',')+'}'}
 function loginEmail(u){return u.trim().toLowerCase()+'@'+LOGIN_DOMAIN}
 function genPassword(){const c='abcdefghjkmnpqrstuvwxyz23456789';const a=new Uint32Array(8);crypto.getRandomValues(a);return Array.from(a,x=>c[x%c.length]).join('')}
-const ERR_AR={owner_only:'هذا طلب مشرف — يوافق عليه أو يرفضه المالك فقط',wrong_branch:'هذا الفرع ليس من الفروع التي تعمل بها',photo_required:'هذه المهمة تحتاج صورة إثبات — ارفع الصورة أولاً',username_taken:'اسم المستخدم مستخدم بالفعل',invalid_username:'اسم المستخدم: 3-30 حرفاً إنجليزياً صغيراً أو أرقام (a-z 0-9 . _ -)',password_too_short:'كلمة المرور يجب ألا تقل عن 6 أحرف',not_allowed:'غير مسموح لك بهذا الإجراء',cannot_delete_self:'لا يمكنك حذف حسابك',bad_image:'صيغة الصورة غير مدعومة',not_employee:'هذا الحساب غير مرتبط بموظف',branch_required:'اختر الفرع لهذا الحساب',bad_dates:'تواريخ غير صحيحة',not_found:'غير موجود'};
+const ERR_AR={ball_expired:'انتهت صلاحية هذه الكرة',ball_used:'هذه الكرة مستخدمة أو عليها طلب بالفعل',ball_bad_use:'لا يمكن استخدام هذه الكرة بهذه الطريقة',ball_bad_days:'يوم التأخير غير مناسب لهذه الكرة أو عليه طلب بالفعل',ball_not_found:'الكرة غير موجودة — حدّث الصفحة',note_required:'اكتب السبب',already_decided:'تم البت في هذا الطلب بالفعل',owner_only:'هذا طلب مشرف — يوافق عليه أو يرفضه المالك فقط',wrong_branch:'هذا الفرع ليس من الفروع التي تعمل بها',photo_required:'هذه المهمة تحتاج صورة إثبات — ارفع الصورة أولاً',username_taken:'اسم المستخدم مستخدم بالفعل',invalid_username:'اسم المستخدم: 3-30 حرفاً إنجليزياً صغيراً أو أرقام (a-z 0-9 . _ -)',password_too_short:'كلمة المرور يجب ألا تقل عن 6 أحرف',not_allowed:'غير مسموح لك بهذا الإجراء',cannot_delete_self:'لا يمكنك حذف حسابك',bad_image:'صيغة الصورة غير مدعومة',not_employee:'هذا الحساب غير مرتبط بموظف',branch_required:'اختر الفرع لهذا الحساب',bad_dates:'تواريخ غير صحيحة',not_found:'غير موجود'};
 function errMsg(e){const m=(e&&(e.message||e.error_description))||String(e);for(const k in ERR_AR)if(m.includes(k))return ERR_AR[k];return m}
 
 let sb=null;
@@ -522,7 +523,7 @@ function lateFreeOf(mk,b=state.branch){
 }
 // Late days whose deduction the owner/supervisor cancelled (the day still counts as late in KPI)
 function lateWaivedOf(empId,mk,b=state.branch){
-  if(isStaff())return((mdOf(b)[mk]||{}).lateWaive||{})[empId]||[];
+  if(isStaff())return[...(((mdOf(b)[mk]||{}).lateWaive||{})[empId]||[]),...BALLS.lateDays(empId,mk)]; // + days cancelled with a ball 🎱
   const v=(myView&&b!==myView.emp?.branch&&myOtherViews?.[b])||myView;return(v?.months?.[mk]?.lateWaived)||[];
 }
 function autoAtt(empId,mk,b=state.branch,emp){
@@ -553,6 +554,7 @@ function getEmpBonuses(empId,mk){
   let total=0,list=[];
   b.filter(x=>x.empId===empId).forEach(x=>{list.push(x);total+=Number(x.amount)});
   if(emp&&emp.fixedBonus){list.push({name:emp.bonusName||'مكافأة',amount:emp.fixedBonus,visible:true});total+=emp.fixedBonus}
+  BALLS.bonusList(empId,mk).forEach(x=>{list.push(x);total+=x.amount}); // 🎱 approved ball bonuses
   return{list,total}
 }
 function getEmpPenalties(empId,mk){
@@ -756,6 +758,7 @@ async function doSave(){
       rows.forEach(r=>{if(r.id==='branches')_branchesSynced=r.s;else _synced[r.id]=r.s});
     }
     await publishEmpViews();
+    BALLS.afterSave(); // 🎱 recount streaks / balls
     setSync('live');
   }catch(e){console.error('Save failed',e);setSync('error');showToast('تعذّر الحفظ في السحابة — تحقق من الإنترنت وأعد المحاولة','error')}
 }
@@ -901,6 +904,7 @@ async function afterLogin(session){
   if(isStaff()){
     await loadStaffData();await loadUsers();await loadViewCache();
     await ensureAtt();
+    await BALLS.loadStaff(); // 🎱 approved balls feed the payslips
     saveAll(); // seeds first-time data and refreshes employee snapshots
     loadFixes().catch(()=>{});
     loadLeaves();
@@ -919,6 +923,7 @@ async function afterLogin(session){
   CRM.onLogin(); // CRM
   FIN.onLogin(); // المالية
   NOTIF.onLogin(); // الإشعارات
+  BALLS.onLogin(); // 🎱
   CUST.onLogin(); // طلبات العملاء
 }
 async function doLogout(){
@@ -983,7 +988,7 @@ function navItems(){
   const an=[];if(has('kpi'))an.push({id:'kpi',icon:'⭐',label:'محرك KPI'});if(has('leaderboard'))an.push({id:'leaderboard',icon:'🏆',label:'المتصدرون'});if(has('insights'))an.push({id:'insights',icon:'💡',label:'التحليلات'});if(an.length)groups.push({group:'تحليلات',items:an});
   const comm=[];if(has('messages'))comm.push({id:'messages',icon:'💬',label:'الرسائل'});if(has('audit'))comm.push({id:'audit',icon:'🕵️',label:'سجل التغييرات'});if(has('settings'))comm.push({id:'settings',icon:'⚙️',label:'الإعدادات'});if(comm.length)groups.push({group:'أخرى',items:comm});
   groups[state.user.role==='senior'?'unshift':'push']({group:'حسابي',items:[...(state.user.empId?[{id:'mycheckin',icon:'📍',label:'الحضور وساعاتي'}]:[]),{id:'myperformance',icon:'🪪',label:'أدائي الشهري'},...(state.user.empId?[{id:'myleaves',icon:'🌴',label:'إجازاتي'}]:[]),{id:'mypassword',icon:'🔑',label:'كلمة المرور'}]});
-  return FIN.nav(CUST.nav(CRM.nav(groups))); // CRM + طلبات العملاء + المالية (owners only)
+  return BALLS.nav(FIN.nav(CUST.nav(CRM.nav(groups)))); // CRM + طلبات العملاء + المالية (owners only)
 }
 
 // ══════════════════════════════════════════════
@@ -1091,7 +1096,7 @@ function renderSidebar(){
 // ══════════════════════════════════════════════
 function renderTopbar(){
   const labels={dashboard:'لوحة التحكم',monthly:'الإدخال الشهري',payroll:'كشف الرواتب',commission:'شفافية العمولة',employees:'إدارة الموظفين',attendance:'الحضور والتأخير',missions:'المهام والأهداف',bonuses:'المكافآت والجزاءات',withdrawals:'🛒 المسحوبات',kpi:'محرك KPI',leaderboard:'المتصدرون',insights:'التحليلات',messages:'الرسائل',settings:'الإعدادات',myperformance:'أدائي الشهري',mymissions:'مهامي',myattendance:'سجل حضوري',mymessages:'رسائلي',shifts:'جدول الورديات',mypassword:'كلمة المرور',leaves:'الإجازات والطلبات',kiosk:'📺 شاشة الحضور',audit:'سجل التغييرات',mycheckin:'الحضور وساعاتي',myleaves:'إجازاتي'};
-  return`<div class="topbar"><div class="topbar-left"><button class="hamburger" id="hamburger-btn">☰</button><h2>${labels[state.page]||CUST.label(state.page)||CRM.label(state.page)||FIN.label(state.page)||''}</h2></div><div class="topbar-right">${NOTIF.bell()}<button class="btn btn-ghost btn-sm" id="top-logout-btn" title="تسجيل الخروج" style="font-size:13px;padding:6px 10px;white-space:nowrap">🚪 <span class="top-logout-label">خروج</span></button>${isOwner()&&Object.keys(branchData).length>1?`<select id="branch-sel" class="branch-sel">${Object.keys(branchData).map(b=>`<option value="${esc(b)}"${b===state.branch?' selected':''}>🏢 ${esc(branchName(b))}</option>`).join('')}</select>`:`<span class="badge badge-green" style="padding:6px 12px">🏢 ${esc(branchName(state.branch))}</span>`}<select id="year-sel" style="width:86px">${[2025,2026,2027,2028,2029,2030].map(y=>`<option value="${y}"${state.year===y?' selected':''}>${y}</option>`).join('')}</select><select id="month-sel" style="width:108px">${MONTHS_AR.map((m,i)=>`<option value="${i}"${state.month===i?' selected':''}>${m}</option>`).join('')}</select></div></div>`;
+  return`<div class="topbar"><div class="topbar-left"><button class="hamburger" id="hamburger-btn">☰</button><h2>${labels[state.page]||CUST.label(state.page)||CRM.label(state.page)||BALLS.label(state.page)||FIN.label(state.page)||''}</h2></div><div class="topbar-right">${NOTIF.bell()}<button class="btn btn-ghost btn-sm" id="top-logout-btn" title="تسجيل الخروج" style="font-size:13px;padding:6px 10px;white-space:nowrap">🚪 <span class="top-logout-label">خروج</span></button>${isOwner()&&Object.keys(branchData).length>1?`<select id="branch-sel" class="branch-sel">${Object.keys(branchData).map(b=>`<option value="${esc(b)}"${b===state.branch?' selected':''}>🏢 ${esc(branchName(b))}</option>`).join('')}</select>`:`<span class="badge badge-green" style="padding:6px 12px">🏢 ${esc(branchName(state.branch))}</span>`}<select id="year-sel" style="width:86px">${[2025,2026,2027,2028,2029,2030].map(y=>`<option value="${y}"${state.year===y?' selected':''}>${y}</option>`).join('')}</select><select id="month-sel" style="width:108px">${MONTHS_AR.map((m,i)=>`<option value="${i}"${state.month===i?' selected':''}>${m}</option>`).join('')}</select></div></div>`;
 }
 
 // ══════════════════════════════════════════════
@@ -1124,7 +1129,7 @@ function renderPage(){
     case 'leaves':return renderLeaves();
     case 'myleaves':return renderMyLeaves();
     case 'audit':return isOwner()?renderAudit():'';
-    default:return CUST.renderPage(state.page)||FIN.renderPage(state.page)||CRM.renderPage(state.page); // طلبات العملاء + المالية (fin_*) + CRM pages (crm_*)
+    default:return CUST.renderPage(state.page)||FIN.renderPage(state.page)||CRM.renderPage(state.page)||BALLS.renderPage(state.page); // طلبات العملاء + المالية (fin_*) + CRM pages (crm_*)
   }
 }
 
@@ -1474,7 +1479,7 @@ function renderMyPerfFor(empId){
   const total=parts.reduce((t,p)=>t+p.net,0);
   return`<div class="card" style="margin-bottom:16px;background:linear-gradient(135deg,#ecfdf5,#eff6ff);border:1px solid #a7f3d0"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px"><div><div style="font-weight:800;font-size:15px">💰 إجمالي راتبك من ${parts.length===2?'الفرعين':parts.length+' فروع'} — ${MONTHS_AR[state.month]}</div><div style="font-size:12px;color:var(--text2);margin-top:4px">${parts.map(p=>`${esc(p.v.emp.branchName||branchName(p.v.emp.branch))}: ${fmtNum(p.net,2)} ج.م`).join(' &nbsp;+&nbsp; ')}</div></div><div style="font-size:26px;font-weight:800;color:var(--gold2)">${fmtNum(total,2)} <span style="font-size:13px">ج.م</span></div></div></div>`
     +parts.map(p=>`<div style="display:flex;align-items:center;gap:8px;margin:22px 0 10px"><span style="font-size:18px">🏢</span><h3 style="margin:0">${esc(p.v.emp.branchName||branchName(p.v.emp.branch))}</h3><div style="flex:1;height:1px;background:var(--border)"></div></div>${p.html}`).join('')
-    +CRM.perfCard(empId);
+    +BALLS.myCard(empId)+CRM.perfCard(empId);
 }
 function renderMyPerfOne(empId,noCrm){
   const emp=empRecord(empId);if(!emp)return`<div class="card" style="text-align:center;color:var(--text3);padding:40px">لا توجد بيانات بعد — ستظهر بمجرد أن يحفظ المالك بيانات الشهر</div>`+(noCrm?'':CRM.perfCard(empId));
@@ -1493,6 +1498,7 @@ function renderMyPerfOne(empId,noCrm){
   <div class="grid-2"><div class="card"><h3 style="margin-bottom:16px">📊 درجة KPI</h3><div style="text-align:center;padding:16px"><div style="font-size:64px;font-weight:800;color:${kpiColor(kpiScore)}">${kpiScore}</div><div style="font-size:16px;color:var(--text2);margin-top:4px">${kpiLabel(kpiScore)}</div><div class="kpi-bar" style="margin-top:16px"><div class="kpi-fill" style="width:${kpiScore}%;background:${kpiColor(kpiScore)}"></div></div></div>${(st.kpiParts||[]).length?`<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:700;font-size:13px;color:var(--accent3)">🔍 كيف حُسبت هذه الدرجة؟</summary><div style="margin-top:10px">${kpiPartsTable(st.kpiParts,false)}</div></details>`:''}</div>
   <div class="card"><h3 style="margin-bottom:14px">📋 ملخص الأداء</h3>${[['سعر الساعة',fmtNum(+emp.hourRate||0)],['الراتب الأساسي',fmtNum(sal,2)+' ج.م'],...(showComm?[['العمولة ('+emp.commPct+'%)',fmtNum(comm,2)+' ج.م']]:[]),...(empSales>0?[['مبيعاتك الشخصية',fmtNum(empSales)+' ج.م'],...(st.salesPct>0?[['نسبتك من إجمالي المبيعات',fmtNum(st.salesPct,1)+'%']]:[])]:[]),['ساعات العمل'+(st.auto?' (تلقائي)':''),fmtNum(hrs,2)+' ساعة'],['أيام الحضور',(att.total||0)+' يوم'],['أيام في الموعد',att.onTime+' يوم'],['أيام متأخر',att.late+' يوم'],['إجمالي التأخير',`${att.lateHours}س ${att.lateMinutes}د`],...(st.auto?[['نسيان الانصراف',`${st.forgotPen?.count||0} مرة (المسموح ${branchCfg().free_forgets})`]]:[]),['المكافآت',sgn(bt,'+')+' ج.م'],['الجزاءات',penShow(pt,st.ptDays,st.ptDayAmt)],['المسحوبات',sgn(wd,'-',2)+' ج.م'],['صافي الراتب',fmtNum(net,2)+' ج.م']].map(([k,v])=>`<div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border);font-size:13px"><span style="color:var(--text2)">${k}</span><span style="font-weight:700">${v}</span></div>`).join('')}</div></div>
   ${myBadgesCard(empId,st.badges||[])}
+  ${noCrm?'':BALLS.myCard(empId)}
   ${wdList.length?`<div class="card" style="margin-top:16px"><div class="section-header"><h3>🛒 المسحوبات — ${MONTHS_AR[state.month]}</h3><span class="badge badge-red">\u200E-${fmtNum(wd,2)} ج.م</span></div><div class="table-wrap"><table><thead><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>ملاحظة</th></tr></thead><tbody>${[...wdList].sort((x,y)=>x.date<y.date?-1:1).map(x=>`<tr><td style="white-space:nowrap">${esc(x.date)}</td><td>${esc(x.type)}</td><td style="color:var(--danger);font-weight:700">${fmtNum(x.amount,2)} ج.م</td><td style="font-size:12px;color:var(--text2)">${esc(x.note||'')}</td></tr>`).join('')}</tbody></table></div></div>`:''}`+(noCrm?'':CRM.perfCard(empId));
 }
 function allBadgeCount(empId){
@@ -2212,6 +2218,7 @@ function renderModal(){
   }
   if(String(m.type).startsWith('crm-'))content=CRM.modal(m); // CRM
   if(String(m.type).startsWith('fin-'))content=FIN.modal(m); // المالية
+  if(String(m.type).startsWith('ball-'))content=BALLS.modal(m); // 🎱
   return`<div class="modal-overlay" id="modal-overlay"><div class="modal"${m.type==='kpi-detail'?' style="max-width:920px"':''}>${content}</div></div>`;
 }
 
@@ -2223,6 +2230,7 @@ function bindEvents(){
   try{CUST.bind()}catch(e){console.error('CUST',e)} // طلبات العملاء
   try{FIN.bind()}catch(e){console.error('FIN',e)} // المالية
   try{NOTIF.bind()}catch(e){console.error('NOTIF',e)} // الإشعارات
+  try{BALLS.bind()}catch(e){console.error('BALLS',e)} // 🎱
   // Nav
   document.querySelectorAll('.nav-item[data-page]').forEach(el=>{el.onclick=()=>{state.page=el.dataset.page;render()}});
   document.getElementById('logout-btn')?.addEventListener('click',doLogout);
@@ -2719,7 +2727,7 @@ function bindEvents(){
     } else if(mm.type==='score-mission'){
       document.getElementById('modal-save')?.addEventListener('click',()=>{
         const mk=monthKey(),m=(missions[mk]||[]).find(x=>x.id===mm.mission.id);
-        if(m){m.score=+document.getElementById('modal-score').value;m.completed=true;m.scoredBy=state.user.name;m.seenByEmployee=false;NOTIF.send(m.empId,'task_score','⭐ تم تقييم مهمتك',`${m.title}: ${m.score}/100`,'?p=mymissions','score:'+m.id+':'+m.score)}
+        if(m){m.score=+document.getElementById('modal-score').value;m.completed=true;m.scoredBy=state.user.name;m.scoredAt=new Date().toISOString();m.seenByEmployee=false;NOTIF.send(m.empId,'task_score','⭐ تم تقييم مهمتك',`${m.title}: ${m.score}/100`,'?p=mymissions','score:'+m.id+':'+m.score)}
         saveAll();state.modal=null;render();showToast('تم حفظ التقييم ✓');
       });
     } else if(mm.type==='emp-upload-photo'){

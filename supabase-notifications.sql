@@ -166,6 +166,24 @@ begin
      from public.profiles p where p.role = 'owner';
 end $$;
 
+-- an action someone did: the branch supervisors (optional) + every owner — never the one who did it
+create or replace function public._notify_watchers(p_branch text, p_kind text, p_title text, p_body text, p_url text, p_ref text,
+                                                   p_supervisors boolean default true, p_skip_emp text default null)
+ returns void language plpgsql security definer set search_path to 'public' as $$
+declare v_bname text := coalesce((select b ->> 'name' from public.app_store s, jsonb_array_elements(s.data) b
+                                   where s.id = 'branches' and jsonb_typeof(s.data) = 'array' and b ->> 'id' = p_branch), p_branch, '');
+        v_ref text := coalesce(p_ref, 'act:' || gen_random_uuid()::text);
+begin
+  if p_supervisors then
+    perform public._notify_user(p.id, p.emp_id, p_branch, p_kind, p_title, p_body, p_url, 'sup:' || v_ref)
+       from public.profiles p
+      where p.role = 'senior' and p.branch = p_branch and p.id is distinct from auth.uid()
+        and p.emp_id is distinct from p_skip_emp;
+  end if;
+  perform public._notify_user(p.id, null, p_branch, p_kind, p_title, '🏢 ' || v_bname || ' — ' || p_body, p_url, 'own:' || v_ref)
+     from public.profiles p where p.role = 'owner' and p.id is distinct from auth.uid();
+end $$;
+
 create or replace function public._emp_active_in(p_branch text, p_emp text) returns boolean language sql stable
  security definer set search_path to 'public' as $$
   select exists (select 1 from public.app_store s, jsonb_array_elements(s.data) e
@@ -184,7 +202,19 @@ begin
   if p_kind not in ('task', 'task_score', 'bonus', 'penalty', 'badge', 'withdrawal', 'payslip', 'message') then raise exception 'bad_kind'; end if;
   if not public._emp_active_in(p_branch, p_emp) then raise exception 'not_found'; end if;
   perform public._notify_emp(p_emp, p_branch, p_kind, p_title, p_body, p_url, p_ref);
+  -- a copy for the owners (every action), and for the branch supervisors when it is about tasks
+  perform public._notify_watchers(p_branch, p_kind, p_title,
+    '👤 ' || coalesce((select name from public.profiles where id = auth.uid()), '') || ' ← ' || coalesce(public._emp_label(p_branch, p_emp), p_emp) || ' — ' || coalesce(p_body, ''),
+    case p_kind when 'payslip' then '?p=payroll' when 'message' then '?p=messages' when 'task' then '?p=missions' when 'task_score' then '?p=missions' else null end,
+    p_ref, p_kind in ('task', 'task_score'), p_emp);
 end $$;
+
+-- an employee's name from the branch list
+create or replace function public._emp_label(p_branch text, p_emp text) returns text language sql stable
+ security definer set search_path to 'public' as $$
+  select coalesce((select e ->> 'name' from public.app_store s, jsonb_array_elements(s.data) e
+                    where s.id = p_branch || '/employees' and jsonb_typeof(s.data) = 'array' and e ->> 'id' = p_emp limit 1),
+                  (select name from public.profiles where emp_id = p_emp limit 1)) $$;
 
 -- the phone / browser of the signed-in user
 create or replace function public.push_subscribe(p_endpoint text, p_p256dh text, p_auth text, p_ua text default null)
@@ -221,13 +251,17 @@ begin
   if tg_op = 'INSERT' and new.status = 'pending' then
     perform public._notify_staff(new.branch, 'leave_request', '🌴 طلب جديد ينتظر قرارك',
       coalesce(new.emp_name, new.emp_id) || ' — ' || v_what, '?p=leaves', 'leave:' || new.id);
-  elsif tg_op = 'UPDATE' and old.status = 'pending' and new.status = 'approved' then
-    perform public._notify_emp(new.emp_id, new.branch, 'leave_decision', '✅ تمت الموافقة على طلبك', v_what, '?p=myleaves', 'leave:' || new.id || ':decision');
-  elsif tg_op = 'UPDATE' and old.status = 'pending' and new.status = 'rejected' then
-    perform public._notify_emp(new.emp_id, new.branch, 'leave_decision', '❌ تم رفض طلبك', v_what, '?p=myleaves', 'leave:' || new.id || ':decision');
-    -- the reason is saved a moment later: give it a minute before sending
-    update public.notifications set send_after = greatest(send_after, now() + interval '1 minute')
-     where ref = 'leave:' || new.id || ':decision' and push_sent_at is null;
+  elsif tg_op = 'UPDATE' and old.status = 'pending' and new.status in ('approved', 'rejected') then
+    perform public._notify_watchers(new.branch, 'leave_decision', case when new.status = 'approved' then '✅ تمت الموافقة على طلب' else '❌ تم رفض طلب' end,
+      coalesce(new.emp_name, new.emp_id) || ' — ' || v_what || ' — بواسطة ' || coalesce((select name from public.profiles where id = auth.uid()), ''),
+      '?p=leaves', 'leave:' || new.id || ':decided', false);
+    if new.status = 'approved' then
+      perform public._notify_emp(new.emp_id, new.branch, 'leave_decision', '✅ تمت الموافقة على طلبك', v_what, '?p=myleaves', 'leave:' || new.id || ':decision');
+    else
+      perform public._notify_emp(new.emp_id, new.branch, 'leave_decision', '❌ تم رفض طلبك', v_what, '?p=myleaves', 'leave:' || new.id || ':decision');
+      update public.notifications set send_after = greatest(send_after, now() + interval '1 minute')
+       where ref = 'leave:' || new.id || ':decision' and push_sent_at is null;
+    end if;
   elsif tg_op = 'UPDATE' and new.status = 'rejected' and new.decision_note is distinct from old.decision_note and new.decision_note is not null then
     update public.notifications set body = v_what || ' — السبب: ' || new.decision_note
      where ref = 'leave:' || new.id || ':decision' and push_sent_at is null;
@@ -364,11 +398,67 @@ begin
   end if;
 end $$;
 
+-- ---------------------------------------------------------------- what employees do → supervisors + owners
+-- a task the employee finished (from his own app): supervisors + owners
+create or replace function public._notif_missions() returns trigger language plpgsql security definer set search_path to 'public' as $$
+declare me public.profiles; m jsonb; v_branch text := split_part(new.id, '/', 1);
+begin
+  select * into me from public.profiles where id = auth.uid();
+  if me.emp_id is null or jsonb_typeof(new.data) <> 'object' then return new; end if;
+  for m in
+    select x from jsonb_each(new.data) mo,
+                  jsonb_array_elements(case when jsonb_typeof(mo.value) = 'array' then mo.value else '[]'::jsonb end) x
+     where x ->> 'empId' = me.emp_id and coalesce((x ->> 'completed')::boolean, false) and x ->> 'score' is null
+  loop
+    if not exists (select 1 from jsonb_each(case when jsonb_typeof(old.data) = 'object' then old.data else '{}'::jsonb end) o,
+                                 jsonb_array_elements(case when jsonb_typeof(o.value) = 'array' then o.value else '[]'::jsonb end) y
+                    where y ->> 'id' = m ->> 'id' and coalesce((y ->> 'completed')::boolean, false)) then
+      perform public._notify_watchers(v_branch, 'task_done', '✅ مهمة منتهية تنتظر التقييم',
+        coalesce(public._emp_label(v_branch, me.emp_id), me.name) || ' أنهى: ' || coalesce(m ->> 'title', '')
+          || case when coalesce(m ->> 'employeeImageData', '') <> '' then ' 📷' else '' end,
+        '?p=missions', 'done:' || (m ->> 'id'));
+    end if;
+  end loop;
+  return new;
+end $$;
+drop trigger if exists notif_missions on public.app_store;
+create trigger notif_missions after update on public.app_store
+  for each row when (new.id like '%/missions') execute function public._notif_missions();
+
+-- customer follow-ups: assigned to someone (→ that person + owners); recorded (→ supervisors + owners)
+create or replace function public._notif_crm() returns trigger language plpgsql security definer set search_path to 'public' as $$
+declare v_cust text; v_me text := public.crm_me_emp(); v_who text := coalesce((select name from public.profiles where id = auth.uid()), '');
+        v_st text;
+begin
+  select name into v_cust from public.crm_customers where id = new.customer_id;
+  if new.assigned_emp is not null and new.status = 'open' and new.assigned_emp is distinct from v_me
+     and (tg_op = 'INSERT' or new.assigned_emp is distinct from old.assigned_emp) then
+    perform public._notify_emp(new.assigned_emp, new.branch, 'crm_assign', '📞 متابعة عميل جديدة لك',
+      coalesce(v_cust, 'عميل') || ' — موعدها ' || to_char(new.due_date, 'DD/MM') || case when v_who <> '' then ' — من ' || v_who else '' end,
+      '?p=crm_followups', 'crm_assign:' || coalesce('p' || new.plan_id, 'f' || new.id) || ':' || new.assigned_emp);
+  end if;
+  if new.assigned_emp is not null and (tg_op = 'INSERT' or new.assigned_emp is distinct from old.assigned_emp) then
+    perform public._notify_watchers(new.branch, 'crm_assign', '📞 متابعة عميل أُسندت',
+      v_who || ' ← ' || coalesce(public._emp_label(new.branch, new.assigned_emp), (select name from public.profiles p where public._crm_code(p) = new.assigned_emp limit 1), new.assigned_emp)
+        || ' — ' || coalesce(v_cust, 'عميل') || ' — ' || to_char(new.due_date, 'DD/MM'),
+      '?p=crm_followups', 'crm_assign:' || coalesce('p' || new.plan_id, 'f' || new.id) || ':' || new.assigned_emp, false);
+  end if;
+  if tg_op = 'UPDATE' and old.status = 'open' and new.status in ('done', 'no_answer', 'postponed') then
+    v_st := case new.status when 'done' then '✅ تمت' when 'no_answer' then '📵 لا يرد' else '⏳ أُجّلت' end;
+    perform public._notify_watchers(new.branch, 'crm_done', '📞 متابعة عميل — ' || v_st,
+      coalesce(new.done_by_name, v_who) || ' — ' || coalesce(v_cust, 'عميل') || coalesce(' — ' || nullif(left(new.outcome, 120), ''), ''),
+      '?p=crm_followups', 'crm_done:' || new.id || ':' || new.status);
+  end if;
+  return new;
+end $$;
+drop trigger if exists notif_crm on public.crm_followups;
+create trigger notif_crm after insert or update on public.crm_followups for each row execute function public._notif_crm();
+
 -- functions: internal ones closed, app ones for signed-in users only
 do $$ declare fn text; begin
   for fn in select p.oid::regprocedure::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace
             where n.nspname = 'public' and (p.proname like '\_notif%' or p.proname like '\_notify%'
-                  or p.proname in ('_emp_active_in', 'notif_tick')) loop
+                  or p.proname in ('_emp_active_in', '_emp_label', '_crm_code', 'notif_tick')) loop
     execute format('revoke all on function %s from public, anon, authenticated', fn);
   end loop;
   for fn in select p.oid::regprocedure::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace
