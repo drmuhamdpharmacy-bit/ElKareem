@@ -137,7 +137,7 @@ create or replace function public.cust_branch_status() returns jsonb
            coalesce(b -> 'services', '[]'::jsonb) services, coalesce((b ->> 'public')::boolean, true) pub
       from public.app_store s, jsonb_array_elements(s.data) b
      where s.id = 'branches' and jsonb_typeof(s.data) = 'array'),
-  last_ev as (   -- each employee's latest check-in / check-out in the last 16 hours
+  last_ev as (   -- each employees latest check-in / check-out in the last 16 hours
     select distinct on (c.emp_id) c.emp_id, c.branch, c.kind
       from public.checkins c where c.at > now() - interval '16 hours' order by c.emp_id, c.at desc, c.id desc),
   emps as (      -- every employee record (one per id; an employee of two branches may be listed in either)
@@ -184,7 +184,7 @@ begin
           left(p_conditions, 1000), left(p_medications, 1500), left(p_allergies, 500), now(), v_code)
   returning id into v_id;
   -- a customer already in «قائمة العملاء» with this number: link the file now (the customer sees it only after
-  -- an employee confirms the account in the branch — anyone could type someone else's number)
+  -- an employee confirms the account in the branch — anyone could type someone elses number)
   update public.cust_accounts set crm_customer = (select c.id from public.crm_customers c
            where c.phone_norm = v_phone and not c.archived and c.merged_into is null order by c.id limit 1)
    where id = v_id;
@@ -221,7 +221,7 @@ begin
     'orders', coalesce((select jsonb_agg(jsonb_build_object('id', o.id, 'branch', o.branch, 'kind', o.kind, 'details', o.details,
                           'status', o.status, 'taken_by', o.taken_by, 'created_at', o.created_at, 'has_image', o.image is not null) order by o.id desc)
                         from (select * from public.cust_orders where account_id = a.id order by id desc limit 30) o), '[]'::jsonb));
-  -- the pharmacy's follow-up file — only after an employee confirmed the account in the branch
+  -- the pharmacys follow-up file — only after an employee confirmed the account in the branch
   if a.verified_at is not null and a.crm_customer is not null then
     v := v || jsonb_build_object('file', jsonb_build_object(
       'plans', coalesce((select jsonb_agg(jsonb_build_object('title', coalesce(p.title, p.product), 'product', p.product, 'care_type', p.care_type,
@@ -256,7 +256,7 @@ begin
   delete from public.cust_sessions where account_id = a.id and token <> p_token;
 end $$;
 
--- the right to delete: the account, its orders and sessions (the pharmacy's own follow-up file stays)
+-- the right to delete: the account, its orders and sessions (the pharmacys own follow-up file stays)
 create or replace function public.cust_delete_account(p_token text, p_password text) returns void
  language plpgsql security definer set search_path to 'public', 'extensions' as $$
 declare a public.cust_accounts := public._cust_session(p_token);
@@ -386,7 +386,7 @@ begin
     values (a.name, a.phone, a.gender, coalesce(a.branch, me.branch), array[coalesce(a.branch, me.branch)], me.name || ' (تطبيق العملاء)')
     returning id into v_crm;
   end if;
-  -- what the customer wrote fills empty fields of the medical file (never overwrites the pharmacist's notes)
+  -- what the customer wrote fills empty fields of the medical file (never overwrites the pharmacists notes)
   insert into public.crm_medical (customer_id, chronic_diseases, drug_allergies, current_medications, updated_by)
   values (v_crm, a.conditions, a.allergies, a.medications, me.name || ' (من تطبيق العملاء)')
   on conflict (customer_id) do update set
