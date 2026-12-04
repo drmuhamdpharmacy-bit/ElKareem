@@ -349,6 +349,10 @@ begin
     update public.cust_orders set status = p_status, done_at = now(),
            taken_by = coalesce(taken_by, me.name), taken_emp = coalesce(taken_emp, me.emp_id) where id = p_id;
   else raise exception 'bad_status'; end if;
+  -- the owners see who handled which customer order
+  perform public._notify_watchers(o.branch, 'cust_order', case p_status when 'taken' then '🙋 طلب عميل استُلم' when 'done' then '✅ طلب عميل تم' else '🚫 طلب عميل أُلغي' end,
+    me.name || ' — ' || coalesce((select name from public.cust_accounts where id = o.account_id), 'عميل') || coalesce(' — ' || left(o.details, 80), ''),
+    '?p=cust_orders', 'cust_set:' || p_id || ':' || p_status, false);
   return jsonb_build_object('ok', true);
 end $$;
 
