@@ -100,7 +100,7 @@ function hoursText(h) {
   return (h.h24 ? '24 ساعة' : `من ${t12(h.from)} إلى ${t12(h.to)}`) + off;
 }
 const safeUrl = (u) => (/^https:\/\/[^\s"'<>]+$/.test(u || '') ? u : '');
-// At most 4 chips per branch: pharmacist · delivery · a specialist on shift now · one headline service.
+// At most 3 chips per branch: pharmacist · delivery · a specialist on shift now.
 // While the branch is open (working hours) «صيدلي متاح» and «التوصيل متاح» always show; the rest sits behind «+N خدمات أخرى».
 const HIDDEN_SV = ['توصيل للمنازل', 'استشارة صيدلي', 'استشارة تغذية', 'استشارة عناية بالبشرة والشعر'];
 function branchChips(b) {
@@ -114,10 +114,7 @@ function branchChips(b) {
   if (nut && skin) chips.push('🥗✨ استشارة تغذية وبشرة متاحة');
   else if (nut) chips.push('🥗 خبير تغذية متاح');
   else if (skin) chips.push('✨ استشارة بشرة وشعر متاحة');
-  let used = [];
-  const inj = sv.filter((x) => /حقن/.test(x)), bp = sv.filter((x) => /ضغط|سكر/.test(x));
-  if (inj.length) { chips.push('💉 الحقن'); used = inj; } else if (bp.length) { chips.push('🩺 قياس ضغط وسكر'); used = bp; }
-  return {chips: chips.slice(0, 4).map((c) => `<span class="chip ok">${c}</span>`), more: sv.filter((x) => !HIDDEN_SV.includes(x) && !used.includes(x))};
+  return {chips: chips.map((c) => `<span class="chip ok">${c}</span>`), more: sv.filter((x) => !HIDDEN_SV.includes(x))};
 }
 function branchCards() {
   if (!S.branches.length) return '<p class="muted">لا تتوفر حالة الفروع الآن</p>';
@@ -129,7 +126,7 @@ function branchCards() {
     ${hrs ? `<div class="small" style="margin-top:4px">🕘 ${esc(hrs)}</div>` : ''}
     ${b.address ? `<div class="small" style="margin-top:2px">📍 ${esc(b.address)}</div>` : ''}
     ${chips.length ? `<div style="margin-top:6px">${chips.join('')}</div>` : ''}
-    ${more.length ? `<details style="margin-top:4px"><summary>+${more.length} ${more.length > 10 ? 'خدمة' : 'خدمات'} أخرى</summary><div style="margin-top:4px">${more.map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div></details>` : ''}
+    ${more.length ? `<details style="margin-top:4px"><summary>${more.length === 1 ? 'خدمة أخرى' : more.length === 2 ? 'خدمتان أخريان' : `+${more.length} ${more.length > 10 ? 'خدمة أخرى' : 'خدمات أخرى'}`}</summary><div style="margin-top:4px">${more.map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div></details>` : ''}
     ${b.whatsapp || b.phone || maps ? `<div class="row" style="margin-top:10px">${b.whatsapp ? `<a class="btn wa sm" href="${waLink(b.whatsapp, 'مرحباً صيدليات الكريم، عندي استفسار')}" target="_blank" rel="noopener">💬 واتساب</a>` : ''}${b.phone ? `<a class="btn ghost sm" href="tel:${esc(en(b.phone))}">📞 اتصال</a>` : ''}${maps ? `<a class="btn ghost sm" href="${esc(maps)}" target="_blank" rel="noopener">🗺️ الموقع</a>` : ''}</div>` : ''}
   </div>`;
   }).join('') + '<p class="small">«المتاح الآن» يتحدث تلقائياً من الصيدلية — للتأكد يمكنك الاتصال بالفرع.</p>';
