@@ -100,19 +100,36 @@ function hoursText(h) {
   return (h.h24 ? '24 ساعة' : `من ${t12(h.from)} إلى ${t12(h.to)}`) + off;
 }
 const safeUrl = (u) => (/^https:\/\/[^\s"'<>]+$/.test(u || '') ? u : '');
+// At most 4 chips per branch: pharmacist · delivery · a specialist on shift now · one headline service.
+// While the branch is open (working hours) «صيدلي متاح» and «التوصيل متاح» always show; the rest sits behind «+N خدمات أخرى».
+const HIDDEN_SV = ['توصيل للمنازل', 'استشارة صيدلي', 'استشارة تغذية', 'استشارة عناية بالبشرة والشعر'];
+function branchChips(b) {
+  const tags = b.staffed ? (b.tags || []) : [], has = (re) => tags.some((t) => re.test(t)), sv = b.services || [], chips = [];
+  const male = has(/صيدلي/) || (b.staffed && b.pharmacist && !b.female_pharmacist), female = has(/صيدلانية/) || (b.staffed && b.female_pharmacist);
+  if (male && female) chips.push('👨‍⚕️👩‍⚕️ صيدلي وصيدلانية متاحين');
+  else if (female) chips.push('👩‍⚕️ صيدلانية متاحة');
+  else if (male || b.open) chips.push('👨‍⚕️ صيدلي متاح');
+  if (b.delivery || b.open) chips.push('🛵 التوصيل متاح');
+  const nut = has(/تغذية/), skin = has(/البشرة|الشعر/);
+  if (nut && skin) chips.push('🥗✨ استشارة تغذية وبشرة متاحة');
+  else if (nut) chips.push('🥗 خبير تغذية متاح');
+  else if (skin) chips.push('✨ استشارة بشرة وشعر متاحة');
+  let used = [];
+  const inj = sv.filter((x) => /حقن/.test(x)), bp = sv.filter((x) => /ضغط|سكر/.test(x));
+  if (inj.length) { chips.push('💉 الحقن'); used = inj; } else if (bp.length) { chips.push('🩺 قياس ضغط وسكر'); used = bp; }
+  return {chips: chips.slice(0, 4).map((c) => `<span class="chip ok">${c}</span>`), more: sv.filter((x) => !HIDDEN_SV.includes(x) && !used.includes(x))};
+}
 function branchCards() {
   if (!S.branches.length) return '<p class="muted">لا تتوفر حالة الفروع الآن</p>';
   return S.branches.map((b) => {
-    const tags = b.tags || [], hrs = hoursText(b.hours), maps = safeUrl(b.maps);
-    const who = !b.staffed ? '' : tags.length ? tags.map((t) => `<span class="chip ok">${/صيدل/.test(t) ? (/دكتورة/.test(t) ? '👩‍⚕️' : '👨‍⚕️') : /تغذية/.test(t) ? '🥗' : /البشرة|الشعر/.test(t) ? '✨' : '✅'} ${esc(t)}</span>`).join('')
-      : `${b.pharmacist ? '<span class="chip ok">👨‍⚕️ صيدلي متاح</span>' : ''}${b.female_pharmacist ? '<span class="chip ok">👩‍⚕️ صيدلانية متاحة</span>' : ''}`;
+    const hrs = hoursText(b.hours), maps = safeUrl(b.maps), {chips, more} = branchChips(b);
     return `<div class="branch">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>🏢 ${esc(b.name)}</strong>
       <span class="chip ${b.open ? 'ok' : 'no'}"><span class="dot" style="background:${b.open ? '#16a34a' : '#94a3b8'}"></span>${b.open ? 'مفتوح الآن' : 'مغلق الآن'}</span></div>
     ${hrs ? `<div class="small" style="margin-top:4px">🕘 ${esc(hrs)}</div>` : ''}
     ${b.address ? `<div class="small" style="margin-top:2px">📍 ${esc(b.address)}</div>` : ''}
-    ${who || b.delivery ? `<div style="margin-top:6px">${who}${b.delivery ? '<span class="chip ok">🛵 التوصيل متاح</span>' : ''}</div>` : ''}
-    ${(b.services || []).length ? `<div style="margin-top:4px">${b.services.map((s) => `<span class="chip">${esc(s)}</span>`).join('')}</div>` : ''}
+    ${chips.length ? `<div style="margin-top:6px">${chips.join('')}</div>` : ''}
+    ${more.length ? `<details style="margin-top:4px"><summary>+${more.length} ${more.length > 10 ? 'خدمة' : 'خدمات'} أخرى</summary><div style="margin-top:4px">${more.map((x) => `<span class="chip">${esc(x)}</span>`).join('')}</div></details>` : ''}
     ${b.whatsapp || b.phone || maps ? `<div class="row" style="margin-top:10px">${b.whatsapp ? `<a class="btn wa sm" href="${waLink(b.whatsapp, 'مرحباً صيدليات الكريم، عندي استفسار')}" target="_blank" rel="noopener">💬 واتساب</a>` : ''}${b.phone ? `<a class="btn ghost sm" href="tel:${esc(en(b.phone))}">📞 اتصال</a>` : ''}${maps ? `<a class="btn ghost sm" href="${esc(maps)}" target="_blank" rel="noopener">🗺️ الموقع</a>` : ''}</div>` : ''}
   </div>`;
   }).join('') + '<p class="small">«المتاح الآن» يتحدث تلقائياً من الصيدلية — للتأكد يمكنك الاتصال بالفرع.</p>';
