@@ -251,6 +251,18 @@ const CRM = (() => {
   }
 
   // ---------------------------------------------------------------- page: customer profile
+  // points and purchases from the monthly Dawatech report (supabase-dawatech-monthly.sql); nothing if not imported yet
+  function erpLine(id) {
+    const e = load('crm_erp', String(id), () => rpc('crm_customer_erp', {p_id: id}));
+    if (!e || Array.isArray(e)) return '';
+    const [y, m] = String(e.period || '').split('-').map(Number), mon = m ? `${MONTHS_AR[m - 1]} ${y}` : '';
+    return `<div class="crm-kv" style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--border)">
+      ${[['🎁 النقاط', e.points != null ? fmtNum(e.points, e.points % 1 ? 1 : 0) : '—'],
+         [`🛒 مشتريات ${mon}`, e.month_spend != null ? fmtNum(e.month_spend) + ' ج.م' : '—'],
+         ['🧾 عدد الفواتير', e.month_invoices ?? '—'], ['📅 آخر شراء', e.last_purchase ? fmtD(e.last_purchase) : '—'],
+         ['كود Dawatech', e.dawatech_id || '—']].map(([k, v]) => `<div><span>${k}</span><b>${esc(String(v))}</b></div>`).join('')}</div>`;
+  }
+
   function pageCustomer() {
     if (!S.custId) { state.page = 'crm_customers'; return pageCustomers(); }
     const d = load('crm_detail', String(S.custId), () => rpc('crm_customer_detail', {p_id: S.custId}));
@@ -294,6 +306,7 @@ const CRM = (() => {
              .map(([k, val]) => `<div><span>${k}</span><b>${esc(val || '—')}</b></div>`).join('')}
         </div>
         ${c.notes ? `<div class="crm-hint" style="margin-top:10px;white-space:pre-line">📝 ${esc(c.notes)}</div>` : ''}
+        ${erpLine(c.id)}
       </div>
       <div class="grid-2" style="margin-bottom:14px;align-items:start">
         <div class="card">
