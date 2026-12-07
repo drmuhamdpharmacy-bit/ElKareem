@@ -19,6 +19,7 @@
 <script src="notify.js"></script> <!-- الإشعارات -->
 <script src="quiz.js"></script> <!-- 🧠 سؤال اليوم -->
 <script src="balls.js"></script> <!-- كرات الكريم 🎱 -->
+<script src="dawatech-import.js"></script> <!-- 📥 التقرير الشهري من Dawatech -->
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -2073,7 +2074,7 @@ function dailySalesCard(){
   const sum=Object.values(own).reduce((s,v)=>s+v,0),WD=['الأحد','الإثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'],tdy=todayCairo();
   const cell=iso=>{const[y,m,d]=iso.split('-').map(Number),wdI=new Date(Date.UTC(y,m-1,d)).getUTCDay(),wd=WD[wdI],today=iso===tdy,lbl=`${d}/${m}`,o=others[iso];
     return`<div${today?' style="background:rgba(16,185,129,.08);border-radius:8px;padding:3px;outline:2px solid var(--success)"':''}><label style="font-size:11px;margin-bottom:2px;display:flex;justify-content:space-between;gap:4px"><span style="font-weight:800">${lbl}</span><span style="color:${wdI===5?'var(--danger)':'var(--text3)'}">${today?'اليوم':wd}</span></label>${o?`<input type="number" value="${o.v}" disabled title="مسجّلة ومحسوبة ضمن ${esc(mkLabel(o.mk))}"><div style="font-size:10px;color:var(--text3)">ضمن ${esc(mkLabel(o.mk))}</div>`:`<input type="number" class="daily-inp" data-date="${iso}" value="${own[iso]??''}" min="0" placeholder="${lbl}" title="${wd} ${lbl}/${y}">`}</div>`};
-  return`<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>🗓️ المبيعات اليومية — ${payRangeLabel()}</h3><button class="btn btn-primary btn-sm" id="save-daily-btn">💾 حفظ المبيعات اليومية</button></div>
+  return`<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>🗓️ المبيعات اليومية — ${payRangeLabel()}</h3><div style="display:flex;gap:6px;flex-wrap:wrap">${DWT.button()}<button class="btn btn-primary btn-sm" id="save-daily-btn">💾 حفظ المبيعات اليومية</button></div></div>
     <p style="color:var(--text2);font-size:12px;margin-bottom:12px">من يوم 26 إلى يوم 25 مثل الرواتب. اختياري: سجّل مبيعات كل يوم وسيصبح «إجمالي المبيعات» = مجموع الأيام تلقائياً، فيبقى تقدّم الهدف محدّثاً طوال الشهر.</p>
     <div class="daily-grid">${dates.map(cell).join('')}</div>
     <div style="margin-top:12px;font-size:13px;color:var(--text2)">مجموع الأيام المسجلة: <strong style="color:var(--gold2)">${fmtNum(sum)} ج.م</strong> (${Object.keys(own).length} يوم)</div></div>`;
