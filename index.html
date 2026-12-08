@@ -987,7 +987,7 @@ function navItems(){
     return QUIZ.nav(CUST.nav(CRM.nav([{group:'حسابي',items:[...empItems.map(p=>({id:p.id,icon:p.icon,label:p.label})),{id:'mypassword',icon:'🔑',label:'كلمة المرور'}]}]))); // CRM + طلبات العملاء + 🧠
   }
   const pages=state.user.pages||[],has=id=>state.user.role==='owner'||(pages.includes(id)&&!PAY_PAGES.includes(id)),groups=[];
-  const main=[];if(has('dashboard'))main.push({id:'dashboard',icon:'📊',label:'لوحة التحكم'});if(has('monthly'))main.push({id:'monthly',icon:'📅',label:'الإدخال الشهري'});if(has('payroll'))main.push(isOwner()?{id:'payroll',icon:'💰',label:'كشف الرواتب'}:{id:'payroll',icon:'📅',label:'الخصومات بالأيام'});if(has('commission'))main.push({id:'commission',icon:'📈',label:'شفافية العمولة'});if(main.length)groups.push({group:'رئيسي',items:main});
+  const main=[];if(has('dashboard'))main.push({id:'dashboard',icon:'📊',label:'لوحة التحكم'});if(has('monthly'))main.push({id:'monthly',icon:'📅',label:'الإدخال الشهري'});if(has('payroll'))main.push(isOwner()?{id:'payroll',icon:'💰',label:'كشف الرواتب'}:{id:'payroll',icon:'📅',label:'الخصومات بالأيام'});if(isOwner()&&Object.keys(branchData||{}).length>1)main.push({id:'payroll_multi',icon:'🏢',label:'رواتب أكثر من فرع'});if(has('commission'))main.push({id:'commission',icon:'📈',label:'شفافية العمولة'});if(main.length)groups.push({group:'رئيسي',items:main});
   const emp=[];if(has('employees'))emp.push({id:'employees',icon:'👥',label:'إدارة الموظفين'});if(has('attendance'))emp.push({id:'attendance',icon:'⏰',label:'الحضور والتأخير'});if(has('missions'))emp.push({id:'missions',icon:'🎯',label:'المهام والأهداف'});if(has('bonuses'))emp.push({id:'bonuses',icon:'🎁',label:'المكافآت والجزاءات'});if(has('withdrawals'))emp.push({id:'withdrawals',icon:'🛒',label:'المسحوبات'});if(has('shifts'))emp.push({id:'shifts',icon:'🗓️',label:'جدول الورديات'});if(has('leaves'))emp.push({id:'leaves',icon:'🌴',label:'الإجازات والطلبات',badge:pendingLeaves()});if(has('kiosk'))emp.push({id:'kiosk',icon:'📺',label:'شاشة الحضور (QR)'});if(emp.length)groups.push({group:'الموظفون',items:emp});
   const an=[];if(has('kpi'))an.push({id:'kpi',icon:'⭐',label:'محرك KPI'});if(has('leaderboard'))an.push({id:'leaderboard',icon:'🏆',label:'المتصدرون'});if(has('insights'))an.push({id:'insights',icon:'💡',label:'التحليلات'});if(an.length)groups.push({group:'تحليلات',items:an});
   const comm=[];if(has('messages'))comm.push({id:'messages',icon:'💬',label:'الرسائل'});if(has('audit'))comm.push({id:'audit',icon:'🕵️',label:'سجل التغييرات'});if(has('settings'))comm.push({id:'settings',icon:'⚙️',label:'الإعدادات'});if(comm.length)groups.push({group:'أخرى',items:comm});
@@ -1099,7 +1099,7 @@ function renderSidebar(){
 //  TOPBAR
 // ══════════════════════════════════════════════
 function renderTopbar(){
-  const labels={dashboard:'لوحة التحكم',monthly:'الإدخال الشهري',payroll:isOwner()?'كشف الرواتب':'الخصومات بالأيام',commission:'شفافية العمولة',employees:'إدارة الموظفين',attendance:'الحضور والتأخير',missions:'المهام والأهداف',bonuses:'المكافآت والجزاءات',withdrawals:'🛒 المسحوبات',kpi:'محرك KPI',leaderboard:'المتصدرون',insights:'التحليلات',messages:'الرسائل',settings:'الإعدادات',myperformance:'أدائي الشهري',mymissions:'مهامي',myattendance:'سجل حضوري',mymessages:'رسائلي',shifts:'جدول الورديات',mypassword:'كلمة المرور',leaves:'الإجازات والطلبات',kiosk:'📺 شاشة الحضور',audit:'سجل التغييرات',mycheckin:'الحضور وساعاتي',myleaves:'إجازاتي'};
+  const labels={dashboard:'لوحة التحكم',monthly:'الإدخال الشهري',payroll:isOwner()?'كشف الرواتب':'الخصومات بالأيام',payroll_multi:'🏢 رواتب أكثر من فرع',commission:'شفافية العمولة',employees:'إدارة الموظفين',attendance:'الحضور والتأخير',missions:'المهام والأهداف',bonuses:'المكافآت والجزاءات',withdrawals:'🛒 المسحوبات',kpi:'محرك KPI',leaderboard:'المتصدرون',insights:'التحليلات',messages:'الرسائل',settings:'الإعدادات',myperformance:'أدائي الشهري',mymissions:'مهامي',myattendance:'سجل حضوري',mymessages:'رسائلي',shifts:'جدول الورديات',mypassword:'كلمة المرور',leaves:'الإجازات والطلبات',kiosk:'📺 شاشة الحضور',audit:'سجل التغييرات',mycheckin:'الحضور وساعاتي',myleaves:'إجازاتي'};
   return`<div class="topbar"><div class="topbar-left"><button class="hamburger" id="hamburger-btn">☰</button><h2>${labels[state.page]||CUST.label(state.page)||CRM.label(state.page)||BALLS.label(state.page)||QUIZ.label(state.page)||FIN.label(state.page)||''}</h2></div><div class="topbar-right">${NOTIF.bell()}<button class="btn btn-ghost btn-sm" id="top-logout-btn" title="تسجيل الخروج" style="font-size:13px;padding:6px 10px;white-space:nowrap">🚪 <span class="top-logout-label">خروج</span></button>${!isOwner()&&isStaff()&&(state.supBranches||[]).length>1?`<select id="sup-branch-sel" class="branch-sel" title="تبديل الفرع">${state.supBranches.map(b=>`<option value="${esc(b.id)}"${b.id===state.branch?' selected':''}>🏢 ${esc(b.name)}</option>`).join('')}</select>`:isOwner()&&Object.keys(branchData).length>1?`<select id="branch-sel" class="branch-sel">${Object.keys(branchData).map(b=>`<option value="${esc(b)}"${b===state.branch?' selected':''}>🏢 ${esc(branchName(b))}</option>`).join('')}</select>`:`<span class="badge badge-green" style="padding:6px 12px">🏢 ${esc(branchName(state.branch))}</span>`}<select id="year-sel" style="width:86px">${[2025,2026,2027,2028,2029,2030].map(y=>`<option value="${y}"${state.year===y?' selected':''}>${y}</option>`).join('')}</select><select id="month-sel" style="width:108px">${MONTHS_AR.map((m,i)=>`<option value="${i}"${state.month===i?' selected':''}>${m}</option>`).join('')}</select></div></div>`;
 }
 
@@ -1111,6 +1111,7 @@ function renderPage(){
     case 'dashboard':return renderDashboard();
     case 'monthly':return renderMonthly();
     case 'payroll':return isOwner()?renderPayroll():renderDeductDays();
+    case 'payroll_multi':return isOwner()?renderPayrollMulti():ownerOnlyHTML();
     case 'commission':return isOwner()?renderCommission():ownerOnlyHTML();
     case 'employees':return renderEmployees();
     case 'attendance':return renderAttendance();
@@ -1250,6 +1251,27 @@ function renderDeductDays(){
       <td>${a?`${fp.count} / ${cfg.free_forgets}`:'—'}</td><td style="color:var(--danger)">${w&&fd?'<s>'+d(fd)+'</s> ملغي':d(fd)}</td><td style="color:var(--danger)">${d(pd)}</td>
       <td style="font-weight:800;color:${total>0?'var(--danger)':'var(--success)'}">${d(total)}</td>
       <td style="font-size:12px;color:var(--text2)">${a?`تأخير: ${Math.max(0,cfg.late_free-a.mid)} · نسيان: ${Math.max(0,cfg.free_forgets-fp.count)}`:'—'}</td></tr>`).join('')}</tbody></table></div>`}</div>`;
+}
+// ══ EMPLOYEES IN MORE THAN ONE BRANCH ══ (owners only) Each branch still calculates its own part exactly as
+// in «كشف الرواتب» (its own hours, rate, commission, bonuses, deductions); this page only puts the parts side by side.
+function renderPayrollMulti(){
+  const mk=monthKey(),bs=Object.keys(branchData||{}),per={};
+  bs.forEach(b=>withBranch(b,()=>payrollRows(mk).rows.forEach(x=>{(per[x.e.id]=per[x.e.id]||[]).push({b,...x})})));
+  const list=Object.entries(per).filter(([,v])=>v.length>1).map(([id,parts])=>({id,parts,name:parts[0].e.name,t:k=>parts.reduce((s,p)=>s+(+p[k]||0),0)})).sort((a,b)=>a.name.localeCompare(b.name,'ar'));
+  const money=v=>fmtNum(v,2)+' ج.م',grand=list.reduce((s,x)=>s+x.t('net'),0);
+  if(!list.length)return`<div class="card" style="text-align:center;color:var(--text2);padding:36px"><div style="font-size:34px;margin-bottom:8px">🏢</div>لا يوجد موظفون يعملون في أكثر من فرع في ${MONTHS_AR[state.month]} ${state.year}</div>`;
+  return`<div class="card" style="margin-bottom:16px;background:var(--bg3)"><div style="font-size:13px;color:var(--text2);line-height:1.9">🏢 الموظفون اللي شغالين في أكثر من فرع — ${MONTHS_AR[state.month]} ${state.year}${payRangeHTML()}<br>
+    كل فرع بيحسب الجزء بتاعه زي «كشف الرواتب» بالظبط (ساعاته، سعر الساعة، العمولة، المكافآت، الجزاءات، المسحوبات)، والإجمالي هو مجموع الفروع.</div></div>
+  <div class="grid-3" style="margin-bottom:16px"><div class="stat-card"><span class="sc-icon">👥</span><div class="sc-label">عدد الموظفين</div><div class="sc-val">${list.length}</div></div>
+    <div class="stat-card"><span class="sc-icon">⏱️</span><div class="sc-label">إجمالي ساعاتهم</div><div class="sc-val">${fmtNum(list.reduce((s,x)=>s+x.t('hrs'),0),2)}</div></div>
+    <div class="stat-card"><span class="sc-icon">💰</span><div class="sc-label">إجمالي صافي رواتبهم</div><div class="sc-val" style="color:var(--gold2)">${fmtNum(grand)} ج.م</div></div></div>
+  ${list.map(x=>`<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>👤 ${esc(x.name)} <span class="badge badge-gray">${esc(x.id)}</span></h3><span class="badge badge-green" style="font-size:14px">الإجمالي: ${money(x.t('net'))}</span></div>
+    <div class="table-wrap"><table><thead><tr><th>الفرع</th><th>الساعات</th><th>سعر الساعة</th><th>الراتب</th><th>العمولة</th><th>المكافآت</th><th>الجزاءات</th><th>المسحوبات</th><th>الصافي</th><th class="no-print">كشف</th></tr></thead><tbody>
+    ${x.parts.map(p=>`<tr><td style="font-weight:700">🏢 ${esc(branchName(p.b))}</td><td>${fmtNum(p.hrs,2)}</td><td>${fmtNum(+p.e.hourRate||0)}</td><td>${money(p.sal)}</td><td style="color:${p.comm>0?'var(--gold2)':'var(--text3)'}">${p.comm>0?money(p.comm):'—'}</td>
+      <td style="color:var(--success)">${p.bt>0?'\u200E+'+money(p.bt):'—'}</td><td style="color:var(--danger)">${p.pt>0?'\u200E-'+money(p.pt):'—'}</td><td style="color:var(--danger)">${p.wd>0?'\u200E-'+money(p.wd):'—'}</td>
+      <td style="font-weight:800;color:var(--gold2)">${money(p.net)}</td><td class="no-print"><button class="btn btn-ghost btn-xs" data-payslip-b="${esc(p.b)}" data-payslip-e="${esc(x.id)}" title="كشف راتب هذا الفرع">🧾</button></td></tr>`).join('')}
+    <tr class="table-footer"><td style="font-weight:800">الإجمالي</td><td style="font-weight:800">${fmtNum(x.t('hrs'),2)}</td><td>—</td><td style="font-weight:800">${money(x.t('sal'))}</td><td>${x.t('comm')>0?money(x.t('comm')):'—'}</td><td>${x.t('bt')>0?'\u200E+'+money(x.t('bt')):'—'}</td><td>${x.t('pt')>0?'\u200E-'+money(x.t('pt')):'—'}</td><td>${x.t('wd')>0?'\u200E-'+money(x.t('wd')):'—'}</td><td style="font-weight:900;color:var(--gold2);font-size:15px">${money(x.t('net'))}</td><td class="no-print"></td></tr>
+    </tbody></table></div></div>`).join('')}`;
 }
 function renderPayroll(){
   const mk=monthKey(),{md,commData,rows}=payrollRows(mk);
@@ -2274,6 +2296,7 @@ function bindEvents(){
   });
   document.querySelectorAll('[data-switch-branch]').forEach(el=>{el.onclick=()=>switchBranch(el.dataset.switchBranch)});
   document.querySelectorAll('[data-payslip]').forEach(btn=>{btn.onclick=()=>printPayslip(btn.dataset.payslip)});
+  document.querySelectorAll('[data-payslip-b]').forEach(btn=>{btn.onclick=()=>withBranch(btn.dataset.payslipB,()=>printPayslip(btn.dataset.payslipE))}); // per-branch payslip from «رواتب أكثر من فرع»
   // Daily sales
   document.getElementById('save-daily-btn')?.addEventListener('click',()=>{
     const mk=monthKey(),daily={},shown=new Set();
