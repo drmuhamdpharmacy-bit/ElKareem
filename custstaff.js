@@ -5,7 +5,8 @@
 //  Server: supabase-customers.sql (staff_cust_* functions). Uses the app's globals.
 // ════════════════════════════════════════════════════════════════════
 const CUST = (() => {
-  const S = {orders: {}, loading: {}, missing: false, found: undefined, coupon: null, timer: null, newCount: 0, zoom: null, img: {}, findPhone: '', couponCode: '', dirty: false};
+  const S = {orders: {}, loading: {}, missing: false, found: undefined, coupon: null, timer: null, newCount: 0, zoom: null, img: {}, findPhone: '', couponCode: '', dirty: false,
+    rc: {}, rcMissing: false, rcPhone: '', rcFound: null, rimg: {}, reward: null, rewardCode: ''};
   const isStaffRole = () => state.user && ['owner', 'senior', 'employee'].includes(state.user.role);
   const KIND = {refill: '🛍️ علاج شهري', prescription: '📄 روشتة', consult: '💬 استشارة', other: '🛍️ طلب'};
   const STATUS = {new: ['جديد — لم يستلمه أحد', 'badge-red'], taken: ['قيد التنفيذ', 'badge-gold'], done: ['تم', 'badge-green'], cancelled: ['ملغي', 'badge-gray']};
@@ -34,11 +35,13 @@ const CUST = (() => {
     S.loading[branch] = false;
     if (error) { if (/does not exist|schema cache/i.test(error.message)) S.missing = true; S.orders[branch] = []; }
     else { S.missing = false; S.orders[branch] = data || []; }
-    S.newCount = (S.orders[state.branch] || []).filter((o) => o.status === 'new').length;
+    const rc = await sb.rpc('staff_cust_receipts', {p_branch: branch});
+    if (rc.error) { S.rcMissing = true; S.rc[branch] = []; } else { S.rcMissing = false; S.rc[branch] = rc.data || []; }
+    S.newCount = (S.orders[state.branch] || []).filter((o) => o.status === 'new').length + (S.rc[state.branch] || []).filter((x) => x.status === 'pending').length;
     if (!state.modal && !(quiet && busyTyping())) render();
   }
   function onLogin() {
-    S.orders = {}; S.found = undefined; S.coupon = null;
+    S.orders = {}; S.rc = {}; S.found = undefined; S.coupon = null; S.reward = null; S.rcFound = null;
     if (!isStaffRole()) return;
     load(state.branch, true);
     clearInterval(S.timer);
@@ -110,6 +113,43 @@ const CUST = (() => {
       ${found}${coupon}</div>`;
   }
 
+  // ---------------------------------------------------------------- 🎯 stamp card receipts (supabase-cust-stamps.sql)
+  const RST = {pending: ['⏳ مستنية المراجعة', 'badge-gold'], approved: ['✅ اتختمت', 'badge-green'], rejected: ['❌ مرفوضة', 'badge-red'], removed: ['➖ الختم اتشال', 'badge-gray']};
+  function receiptRow(x) {
+    const c = x.customer || {}, st = RST[x.status] || [x.status, 'badge-gray'];
+    return `<div class="card-sm" style="margin-bottom:10px;${x.status === 'pending' ? 'border-color:var(--gold);box-shadow:0 0 0 2px rgba(234,179,8,.15)' : ''}">
+      <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-start"><div style="flex:1;min-width:220px">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><strong>${esc(c.name || '')}</strong><span class="badge ${st[1]}">${st[0]}</span><span class="badge badge-blue">🎯 ${c.stamps || 0}/5</span></div>
+        <div style="font-size:12px;color:var(--text2);margin-top:3px"><span dir="ltr">${esc(c.phone || '')}</span> · ${ago(x.created_at)}${x.branch !== state.branch ? ' · ' + esc(branchName(x.branch)) : ''}</div>
+        <div style="font-size:14px;margin-top:6px">🧾 فاتورة <strong dir="ltr">${esc(x.receipt_no)}</strong> — <strong>${fmtNum(+x.amount, 2)} ج.م</strong> — ${new Date(x.receipt_date).toLocaleDateString('ar-EG', {weekday: 'short', day: 'numeric', month: 'short'})}</div>
+        ${x.note ? `<div style="font-size:12px;color:var(--text2);margin-top:3px">${esc(x.note)}</div>` : ''}
+        ${x.decided_by ? `<div style="font-size:11px;color:var(--text3);margin-top:3px">${x.status === 'removed' ? 'شالها: ' + esc(x.removed_by || '') : 'راجعها: ' + esc(x.decided_by)}</div>` : ''}
+        ${x.mine ? (S.rimg[x.id] ? `<img src="${safeImg(S.rimg[x.id])}" data-cust-rzoom="${x.id}" style="max-width:220px;max-height:160px;border-radius:8px;margin-top:8px;cursor:zoom-in;border:1px solid var(--border)" alt="فاتورة">`
+          : `<div><button class="btn btn-ghost btn-sm" style="margin-top:8px" data-cust-rimg="${x.id}">📄 صورة الفاتورة</button></div>`) : ''}
+      </div>
+      ${x.mine ? `<div style="display:flex;flex-direction:column;gap:6px;min-width:150px">
+        ${x.status === 'pending' ? `<button class="btn btn-success btn-sm" data-cust-rok="${x.id}">✅ موافقة (اتأكدت من البرنامج)</button><button class="btn btn-ghost btn-sm" style="color:var(--danger)" data-cust-rno="${x.id}">❌ رفض</button>` : ''}
+        ${x.status === 'approved' ? `<button class="btn btn-ghost btn-sm" style="color:var(--danger)" data-cust-rrm="${x.id}" data-used="${x.reward_used ? 1 : 0}">➖ شيل الختم (مرتجع)</button>` : ''}
+      </div>` : ''}</div></div>`;
+  }
+  function receiptsCard() {
+    if (S.rcMissing) return '';
+    const list = S.rc[state.branch] || [], pend = list.filter((x) => x.status === 'pending'), rest = list.filter((x) => x.status !== 'pending');
+    const rw = S.reward, rewardRes = !rw ? '' : rw.error ? `<p style="color:var(--danger);font-size:13px;margin-top:6px">${esc(rw.error)}</p>`
+      : rw.ok === false ? `<p style="color:var(--danger);font-size:13px;margin-top:6px">❌ الكود ده ${rw.status === 'used' ? `اتستخدم قبل كده (${rw.used_as === 'gift' ? 'هدية' : 'خصم 10%'})${rw.used_by ? ' — ' + esc(rw.used_by) : ''}${rw.used_at ? ' يوم ' + new Date(rw.used_at).toLocaleDateString('ar-EG') : ''}` : 'اتلغى بسبب مرتجع'}</p>`
+      : rw.used ? `<p style="color:var(--success);font-size:13px;margin-top:6px;font-weight:700">✅ اتسجلت جايزة ${esc(rw.name)} — ${rw.used_as === 'gift' ? '🎁 هدية' : '💸 خصم 10%'}</p>`
+      : `<div style="margin-top:8px;font-size:13px">✅ كود صالح — <strong>${esc(rw.name)}</strong>. العميل يختار: <button class="btn btn-primary btn-sm" data-cust-ruse="discount">💸 تم: خصم 10% على الفاتورة</button> <button class="btn btn-primary btn-sm" data-cust-ruse="gift">🎁 تم: هدية</button></div>`;
+    return `<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>🎯 بطاقة الأختام — فواتير العملاء${pend.length ? ` <span class="badge badge-red">${pend.length}</span>` : ''}</h3></div>
+      <p style="font-size:12px;color:var(--text2);margin-bottom:10px">راجع الفاتورة على البرنامج (الرقم والمبلغ والتاريخ، 100 ج.م أو أكثر) وبعدها وافق. 5 أختام = كود خصم 10% على فاتورة واحدة أو هدية. لو الفاتورة اترجعت: «شيل الختم».</p>
+      <div class="form-row"><div class="form-group"><label>كود جايزة البطاقة</label><div style="display:flex;gap:6px"><input id="cust-reward-code" dir="ltr" placeholder="ST……" style="text-transform:uppercase" value="${esc(S.rewardCode)}" autocomplete="off"><button class="btn btn-ghost btn-sm" id="cust-reward-btn">تحقق</button></div></div>
+      <div class="form-group"><label>فواتير عميل (برقم الموبايل)</label><div style="display:flex;gap:6px"><input id="cust-rc-phone" type="tel" dir="ltr" placeholder="01xxxxxxxxx" value="${esc(S.rcPhone)}" autocomplete="off"><button class="btn btn-ghost btn-sm" id="cust-rc-btn">بحث</button></div></div></div>
+      ${rewardRes}
+      ${S.rcFound ? `<div style="margin:10px 0"><div style="display:flex;justify-content:space-between;align-items:center"><strong>فواتير ${esc(S.rcPhone)}</strong><button class="btn btn-ghost btn-xs" id="cust-rc-clear">✕</button></div>${S.rcFound.length ? S.rcFound.map(receiptRow).join('') : '<p style="color:var(--text3);font-size:13px">لا توجد فواتير لهذا الرقم</p>'}</div>` : ''}
+      ${pend.length ? pend.map(receiptRow).join('') : '<p style="color:var(--text3);font-size:13px">مفيش فواتير مستنية المراجعة ✓</p>'}
+      ${rest.length ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-weight:700;font-size:13px">آخر 14 يوم (${rest.length})</summary><div style="margin-top:8px">${rest.map(receiptRow).join('')}</div></details>` : ''}
+    </div>`;
+  }
+
   function hoursBox(b) {
     const h = b.hours || {}, id = esc(b.id);
     return `<div style="background:var(--bg3);border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:13px"><strong>🕘 مواعيد العمل</strong>
@@ -149,9 +189,10 @@ const CUST = (() => {
       : !rows ? loadingHTML : !rows.length ? '<div class="card" style="text-align:center;color:var(--text3);padding:30px">لا توجد طلبات من العملاء</div>'
       : rows.map(orderCard).join('');
     const z = S.zoom && (rows || []).find((o) => o.id === S.zoom);
-    return `${settingsCard()}${toolsCard()}
+    return `${settingsCard()}${toolsCard()}${receiptsCard()}
       <div class="section-header"><h3>🛍️ طلبات العملاء — ${esc(branchName(state.branch))}</h3><button class="btn btn-ghost btn-sm" id="cust-refresh">🔄 تحديث</button></div>
       ${list}
+      ${S.rzoom && S.rimg[S.rzoom] ? `<div id="cust-zoom" data-r="1" style="position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:600;display:flex;align-items:center;justify-content:center;cursor:zoom-out"><img src="${safeImg(S.rimg[S.rzoom])}" style="max-width:95vw;max-height:92vh;border-radius:8px"></div>` : ''}
       ${z ? `<div id="cust-zoom" style="position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:600;display:flex;align-items:center;justify-content:center;cursor:zoom-out"><img src="${safeImg(S.img[z.id])}" style="max-width:95vw;max-height:92vh;border-radius:8px"></div>` : ''}`;
   }
 
@@ -177,10 +218,55 @@ const CUST = (() => {
       if (error || !data) { b.disabled = false; b.textContent = '📄 عرض صورة الروشتة'; showToast(error ? errText(error) : 'لا توجد صورة', 'error'); return; }
       S.img[b.dataset.custImg] = data; render();
     });
-    $('cust-zoom')?.addEventListener('click', () => { S.zoom = null; render(); });
+    $('cust-zoom')?.addEventListener('click', () => { S.zoom = null; S.rzoom = null; render(); });
+    // 🎯 receipts
+    const reloadRc = async () => { await load(state.branch, true); if (S.rcFound) { const {data} = await sb.rpc('staff_cust_receipts', {p_branch: state.branch, p_phone: S.rcPhone}); S.rcFound = data || []; render(); } };
+    document.querySelectorAll('[data-cust-rzoom]').forEach((im) => im.onclick = () => { S.rzoom = +im.dataset.custRzoom; render(); });
+    document.querySelectorAll('[data-cust-rimg]').forEach((b) => b.onclick = async () => {
+      b.disabled = true; b.textContent = '⏳ …';
+      const {data, error} = await sb.rpc('staff_cust_receipt_image', {p_id: +b.dataset.custRimg});
+      if (error || !data) { b.disabled = false; b.textContent = '📄 صورة الفاتورة'; showToast(error ? errText(error) : 'لا توجد صورة', 'error'); return; }
+      S.rimg[b.dataset.custRimg] = data; render();
+    });
+    document.querySelectorAll('[data-cust-rok]').forEach((b) => b.onclick = async () => {
+      b.disabled = true;
+      const {data, error} = await sb.rpc('staff_cust_receipt_decide', {p_id: +b.dataset.custRok, p_approve: true});
+      if (error) { b.disabled = false; showToast(/already_decided/.test(error.message) ? 'زميلك راجعها بالفعل' : errText(error), 'error'); await reloadRc(); return; }
+      showToast(data.reward ? '🎉 البطاقة اكتملت — العميل اتبعتله كود الجايزة' : `✅ اتختمت — معاه ${data.stamps}/5`); await reloadRc();
+    });
+    document.querySelectorAll('[data-cust-rno]').forEach((b) => b.onclick = async () => {
+      const why = prompt('سبب الرفض (هيوصل للعميل):', 'الفاتورة مش موجودة على البرنامج'); if (why === null) return;
+      if (why.trim().length < 2) { showToast('اكتب السبب', 'error'); return; }
+      const {error} = await sb.rpc('staff_cust_receipt_decide', {p_id: +b.dataset.custRno, p_approve: false, p_note: why.trim()});
+      if (error) { showToast(/already_decided/.test(error.message) ? 'زميلك راجعها بالفعل' : errText(error), 'error'); }
+      else showToast('اترفضت ✓'); await reloadRc();
+    });
+    document.querySelectorAll('[data-cust-rrm]').forEach((b) => b.onclick = async () => {
+      const why = prompt(b.dataset.used === '1' ? 'العميل استخدم جايزة البطاقة دي بالفعل — شيل الختم، والبطاقة الجاية هتحتاج ختم زيادة.\nالسبب:' : 'سبب شيل الختم (هيوصل للعميل):', 'مرتجع'); if (why === null) return;
+      if (why.trim().length < 2) { showToast('اكتب السبب', 'error'); return; }
+      const {error} = await sb.rpc('staff_cust_stamp_remove', {p_id: +b.dataset.custRrm, p_reason: why.trim()});
+      if (error) showToast(errText(error), 'error'); else showToast('➖ الختم اتشال ✓'); await reloadRc();
+    });
+    $('cust-reward-btn')?.addEventListener('click', async () => {
+      const code = $('cust-reward-code').value.trim(); S.rewardCode = code; if (!code) { showToast('اكتب كود الجايزة', 'error'); return; }
+      const {data, error} = await sb.rpc('staff_cust_reward', {p_code: code});
+      S.reward = error ? {error: /not_found/.test(error.message) ? 'لا يوجد كود بهذا الرقم' : errText(error)} : {...data, code}; render();
+    });
+    document.querySelectorAll('[data-cust-ruse]').forEach((b) => b.onclick = async () => {
+      const {data, error} = await sb.rpc('staff_cust_reward', {p_code: S.reward.code, p_use: b.dataset.custRuse});
+      if (error) { showToast(errText(error), 'error'); return; }
+      S.reward = {...data, code: S.reward.code}; render();
+    });
+    $('cust-rc-btn')?.addEventListener('click', async () => {
+      const ph = $('cust-rc-phone').value.trim(); S.rcPhone = ph; if (!ph) { showToast('اكتب رقم موبايل العميل', 'error'); return; }
+      const {data, error} = await sb.rpc('staff_cust_receipts', {p_branch: state.branch, p_phone: ph});
+      if (error) { showToast(errText(error), 'error'); return; }
+      S.rcFound = data || []; render();
+    });
+    $('cust-rc-clear')?.addEventListener('click', () => { S.rcFound = null; S.rcPhone = ''; render(); });
     const keep = (id, k) => { const i = $(id); if (!i) return; i.addEventListener('input', () => { S[k] = i.value; });
       i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $(id.replace(/-(phone|code)$/, '-btn'))?.click(); } }); };
-    keep('cust-find-phone', 'findPhone'); keep('cust-coupon-code', 'couponCode');
+    keep('cust-find-phone', 'findPhone'); keep('cust-coupon-code', 'couponCode'); keep('cust-reward-code', 'rewardCode'); keep('cust-rc-phone', 'rcPhone');
     document.querySelectorAll('[class^="cust-"][data-id]').forEach((i) => i.addEventListener('change', () => { S.dirty = true; }));
     $('cust-find-btn')?.addEventListener('click', async () => {
       const ph = $('cust-find-phone').value.trim(); S.findPhone = ph; if (!ph) { showToast('اكتب رقم موبايل العميل', 'error'); return; }

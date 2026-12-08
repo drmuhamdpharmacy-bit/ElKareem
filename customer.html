@@ -49,6 +49,21 @@ textarea{min-height:80px;resize:vertical}
 .consent input{width:auto;margin-top:4px}
 details summary{cursor:pointer;color:var(--sky);font-weight:700;font-size:13px}
 .order{border-bottom:1px solid var(--border);padding:10px 0}.order:last-child{border:none}
+.stampcard{background:linear-gradient(135deg,#0E6B30,#038DD6);color:#fff;border:none;position:relative;overflow:hidden}
+.stampcard:before{content:'';position:absolute;width:180px;height:180px;border-radius:50%;background:rgba(255,255,255,.08);top:-60px;left:-50px}
+.stamps{display:flex;justify-content:space-between;gap:6px;margin:14px 0 6px;position:relative}
+.stamp{flex:1;aspect-ratio:1;max-width:62px;border-radius:50%;border:2.5px dashed rgba(255,255,255,.55);display:flex;align-items:center;justify-content:center;font-size:26px;background:rgba(255,255,255,.08)}
+.stamp.on{border:2.5px solid #fde047;background:#fff;box-shadow:0 4px 14px rgba(0,0,0,.18)}
+.stamp.gift{border-color:#fde047;color:#fde047;font-size:24px}
+.stamp.pop{animation:stPop .9s cubic-bezier(.2,1.6,.4,1)}
+@keyframes stPop{0%{transform:scale(0) rotate(-40deg)}60%{transform:scale(1.25) rotate(8deg)}100%{transform:scale(1) rotate(0)}}
+.reward{background:linear-gradient(135deg,#fde047,#f59e0b);color:#422006;border:none;text-align:center}
+.reward .code{font-size:28px;font-weight:800;letter-spacing:3px;direction:ltr;background:rgba(255,255,255,.55);border-radius:12px;padding:8px;margin:8px 0}
+.bell{position:relative;border:none;background:#fff;border:1px solid var(--border);border-radius:12px;width:44px;height:44px;font-size:20px;cursor:pointer}
+.bell b{position:absolute;top:-6px;left:-6px;background:var(--danger);color:#fff;font-size:11px;border-radius:10px;padding:1px 6px}
+.notes{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:40;display:flex;justify-content:center;align-items:flex-start;padding:60px 12px}
+.notes .card{width:100%;max-width:480px;max-height:75vh;overflow:auto}
+.note{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)}.note:last-child{border:none}.note.new{background:#f0fdf4;margin:0 -16px;padding:10px 16px}
 </style>
 </head>
 <body>
@@ -63,7 +78,7 @@ const SUPABASE_URL = 'https://hxckdhdwafdxjntuohlw.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_jQBQuv-pIhHqEDHw7DbL4Q_EPcYvsSO';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {auth: {persistSession: false, autoRefreshToken: false}});
 const TK = 'ek_cust_token';
-const S = {token: localStorage.getItem(TK), me: null, branches: [], tab: 'home', auth: 'login', img: null, busy: false};
+const S = {token: localStorage.getItem(TK), me: null, branches: [], tab: 'home', auth: 'login', img: null, rimg: null, busy: false, st: null, notesOpen: false, pop: -1};
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const en = (s) => String(s || '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
@@ -71,7 +86,10 @@ const waLink = (num, text) => { const d = en(num).replace(/\D/g, ''); return `ht
 const ERR = {bad_phone: 'رقم الموبايل غير صحيح — مثال: 01012345678', weak_password: 'كلمة المرور 6 أحرف أو أرقام على الأقل', bad_name: 'اكتب اسمك',
   consent_required: 'يجب الموافقة على استخدام بياناتك للتسجيل', phone_taken: 'هذا الرقم مسجّل بالفعل — سجّل الدخول', wrong_login: 'رقم الموبايل أو كلمة المرور غير صحيحة',
   locked: 'محاولات كثيرة خاطئة — حاول بعد 15 دقيقة، أو اطلب من الصيدلية كلمة مرور جديدة', not_signed_in: 'انتهت الجلسة — سجّل الدخول مرة أخرى',
-  empty_order: 'اكتب طلبك أو أرفق صورة الروشتة', too_many: 'طلبات كثيرة خلال ساعة — حاول لاحقاً أو تواصل مع الفرع', bad_image: 'الصورة غير صالحة', bad_branch: 'اختر الفرع'};
+  empty_order: 'اكتب طلبك أو أرفق صورة الروشتة', too_many: 'طلبات كثيرة خلال ساعة — حاول لاحقاً أو تواصل مع الفرع', bad_image: 'الصورة غير صالحة', bad_branch: 'اختر الفرع',
+  stamp_bad_no: 'اكتب رقم الفاتورة كما هو مطبوع عليها', stamp_min_amount: 'الفاتورة لازم تكون 100 ج.م أو أكثر', stamp_bad_amount: 'المبلغ غير صحيح',
+  stamp_old: 'الفاتورة لازم تكون من آخر 7 أيام', stamp_photo: 'صوّر الفاتورة الأول 📸', stamp_used_receipt: 'الفاتورة دي اتسجلت قبل كده',
+  stamp_one_a_day: 'ختم واحد بس في اليوم — عندك فاتورة لنفس اليوم', stamp_too_many: 'عندك 3 فواتير مستنية المراجعة — استنى لما تتراجع'};
 const errMsg = (e) => { const m = String((e && e.message) || e); for (const k in ERR) if (m.includes(k)) return ERR[k]; return /fetch|network/i.test(m) ? 'لا يوجد اتصال بالإنترنت' : m; };
 function toast(msg, err) { document.querySelectorAll('.toast').forEach((t) => t.remove()); const t = document.createElement('div'); t.className = 'toast' + (err ? ' err' : ''); t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 3500); }
 async function rpc(fn, args) { const {data, error} = await sb.rpc(fn, args); if (error) throw error; if (data && data.error) throw new Error(data.error); return data; }
@@ -82,15 +100,34 @@ async function loadMe() {
   if (!S.token) { S.me = null; return; }
   try { S.me = await rpc('cust_me', {p_token: S.token}); }
   catch (e) { if (/not_signed_in/.test(e.message)) { localStorage.removeItem(TK); S.token = null; S.me = null; } else toast(errMsg(e), true); }
+  await loadStamps();
 }
-async function start() { await Promise.all([loadBranches(), loadMe()]); render(); setInterval(refreshBranches, 60000); }
+// 🎯 stamp card + in-app notifications (supabase-cust-stamps.sql); quietly absent until that file is installed
+const SEEN = 'ek_stamps_seen';
+async function loadStamps() {
+  if (!S.token) { S.st = null; return; }
+  try { S.st = await rpc('cust_stamps', {p_token: S.token}); } catch { S.st = null; return; }
+  const total = S.st.stamps + 100 * S.st.cards_done, seen = +localStorage.getItem(SEEN + S.me?.id) || 0;
+  S.celebrate = seen && total > seen ? (S.st.cards_done * 100 > seen - (seen % 100) ? 'card' : 'stamp') : null;
+  if (S.celebrate === 'stamp') S.pop = S.st.stamps - 1;
+  localStorage.setItem(SEEN + S.me?.id, String(total));
+}
+async function pollStamps() {
+  if (!S.token || !S.me || S.busy || document.activeElement?.closest?.('.card')) return;
+  const before = JSON.stringify(S.st && [S.st.stamps, S.st.cards_done, (S.st.notes || []).length]);
+  await loadStamps();
+  if (JSON.stringify(S.st && [S.st.stamps, S.st.cards_done, (S.st.notes || []).length]) !== before) render();
+}
+async function start() { await Promise.all([loadBranches(), loadMe()]); render(); setInterval(refreshBranches, 60000); setInterval(pollStamps, 60000); }
 // every minute: only the branch-status box is redrawn — never the forms (redrawing the page wiped what the customer was typing)
 async function refreshBranches() { await loadBranches(); const box = $('branch-cards'); if (box) box.innerHTML = branchCards(); }
 
 // ---------------------------------------------------------------- screens
 const brName = (id) => (S.branches.find((b) => b.id === id) || {}).name || '';
 function header() {
-  return `<div class="top"><div class="brand"><img src="icon-192.png" alt=""><div>صيدليات الكريم<div class="small" style="font-weight:500">${S.me ? 'أهلاً ' + esc(S.me.name.split(' ')[0]) : 'صيدليتك في جيبك'}</div></div></div></div>`;
+  const unread = S.me && S.st ? (S.st.notes || []).filter((n) => !n.read).length : 0;
+  return `<div class="top"><div class="brand"><img src="icon-192.png" alt=""><div>صيدليات الكريم<div class="small" style="font-weight:500">${S.me ? 'أهلاً ' + esc(S.me.name.split(' ')[0]) : 'صيدليتك في جيبك'}</div></div></div>
+    ${S.me && S.st ? `<button class="bell" id="bell" aria-label="الإشعارات">🔔${unread ? `<b>${unread}</b>` : ''}</button>` : ''}</div>`;
 }
 const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const t12 = (t) => { const [h, m] = String(t).split(':').map(Number); return `${(h % 12) || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'ص' : 'م'}`; };
@@ -164,6 +201,7 @@ function homeTab() {
   return `${header()}
   ${c.code && !c.used ? `<div class="card coupon"><div style="font-weight:800">🎁 كوبون خصم 5% على طلبك القادم</div><div class="code">${esc(c.code)}</div><div style="font-size:12px;opacity:.9">بحد أقصى 50 ج.م — مرة واحدة. أظهر الكود للصيدلي عند الدفع.</div></div>` : ''}
   ${m.verified ? '' : `<div class="card" style="border-color:#fde68a;background:#fffbeb"><strong>📍 خطوة أخيرة عند زيارتك القادمة</strong><p class="muted">قل للصيدلي إن عندك حساب في التطبيق، ليؤكّده (10 ثوانٍ). بعدها ترى ملف متابعتك الكامل في الصيدلية.</p></div>`}
+  ${S.st ? stampCard(true) : ''}
   <div class="card"><h2>🏢 فروعنا الآن</h2><div id="branch-cards">${branchCards()}</div></div>
   <button class="btn" data-go="order">🛍️ اطلب علاجك الآن</button>`;
 }
@@ -219,17 +257,71 @@ function fileTab() {
       <input id="del-pass" type="password" placeholder="كلمة المرور"><button class="btn" id="del-go" style="background:var(--danger);margin-top:8px">حذف الحساب</button></details></div>`;
 }
 
+// ---------------------------------------------------------------- 🎯 stamp card
+const RST = {pending: ['⏳ بيتراجع', 'warn'], approved: ['✅ اتختمت', 'ok'], rejected: ['❌ متقبلتش', 'bad'], removed: ['➖ اتشالت', 'no']};
+function rewardBoxes() {
+  return (S.st.rewards || []).filter((w) => w.status === 'active').map((w) => `<div class="card reward"><div style="font-size:30px">🎁</div><div style="font-weight:800;font-size:17px">جايزتك جاهزة!</div>
+    <div class="code">${esc(w.code)}</div><div style="font-size:13px;font-weight:700">خصم 10% على فاتورة واحدة <u>أو</u> هدية من الفرع — اختار وأنت في الصيدلية</div>
+    <div style="font-size:12px;margin-top:4px">أظهر الكود للصيدلي · يُستخدم مرة واحدة · في أي فرع</div></div>`).join('');
+}
+function stampCard(mini) {
+  const st = S.st, n = st.per_card, have = Math.min(st.stamps, n);
+  const dots = Array.from({length: n}, (_, i) => i < have ? `<div class="stamp on${i === S.pop ? ' pop' : ''}">🌿</div>` : i === n - 1 ? '<div class="stamp gift">🎁</div>' : '<div class="stamp"></div>').join('');
+  const left = n - have;
+  return `${rewardBoxes()}<div class="card stampcard"${mini ? ' data-go="stamps" style="cursor:pointer"' : ''}>
+    <div style="display:flex;justify-content:space-between;align-items:center;position:relative"><div style="font-weight:800;font-size:17px">🎯 بطاقة الأختام</div><div style="font-size:13px;font-weight:800;background:rgba(255,255,255,.18);border-radius:20px;padding:3px 10px">${have} / ${n}</div></div>
+    <div class="stamps">${dots}</div>
+    <div style="font-size:13px;position:relative">${st.owed ? `⚠️ محتاج ${st.owed} ختم زيادة بسبب مرتجع — ` : ''}${left ? `فاضل ${left === 1 ? 'ختم واحد' : left === 2 ? 'ختمين' : left + ' أختام'} وتاخد خصم 10% أو هدية 🎁` : 'البطاقة كاملة 🎉'}</div>
+    ${mini ? '<div style="font-size:12px;opacity:.85;margin-top:4px;position:relative">📸 صوّر فاتورتك (100 ج.م أو أكثر) وخد ختم ←</div>' : ''}</div>`;
+}
+function stampsTab() {
+  if (!S.st) return `${header()}<div class="card"><p class="muted">بطاقة الأختام مش متاحة دلوقتي</p></div>`;
+  const st = S.st, m = S.me, def = m.branch && S.branches.some((b) => b.id === m.branch) ? m.branch : (S.branches[0] || {}).id, today = new Date().toLocaleDateString('en-CA', {timeZone: 'Africa/Cairo'});
+  const rs = st.receipts || [];
+  return `${header()}${stampCard(false)}
+  <div class="card"><h2>📸 ختم جديد</h2>
+    <p class="muted" style="margin-bottom:4px">صوّر فاتورتك من أي فرع (${st.min_amount} ج.م أو أكثر، من آخر ${st.max_age} أيام). الصيدلية بتراجعها وتختملك 🌿</p>
+    <div class="row"><button class="btn ghost sm" type="button" onclick="$('r-cam').click()">📷 صوّر الفاتورة</button><button class="btn ghost sm" type="button" onclick="$('r-gal').click()">🖼️ من المعرض</button></div>
+    <input type="file" id="r-cam" accept="image/*" capture="environment" style="display:none"><input type="file" id="r-gal" accept="image/*" style="display:none">
+    <div style="margin-top:8px">${S.rimg ? `<img src="${S.rimg}" style="max-width:100%;max-height:200px;border-radius:10px"><div class="small">✅ تم إرفاق صورة الفاتورة <a href="#" id="r-noimg">حذف</a></div>` : ''}</div>
+    <label>الفرع</label><select id="r-branch">${S.branches.map((b) => `<option value="${esc(b.id)}"${b.id === def ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
+    <div class="row"><div><label>رقم الفاتورة</label><input id="r-no" dir="ltr" inputmode="numeric" placeholder="مثال: 10452"></div><div><label>المبلغ (ج.م)</label><input id="r-amount" type="number" inputmode="decimal" min="${st.min_amount}"></div></div>
+    <label>تاريخ الفاتورة</label><input id="r-date" type="date" value="${today}" max="${today}">
+    <button class="btn" id="r-go" style="margin-top:14px">إرسال للمراجعة 🚀</button>
+    <p class="small" style="margin-top:8px">• ختم واحد في اليوم · الفاتورة بتتحسب مرة واحدة بس · لو الفاتورة اترجعت الختم بيتشال · 5 أختام = خصم 10% على فاتورة واحدة أو هدية من الفرع</p></div>
+  <div class="card"><h2>🧾 فواتيري</h2>${rs.length ? rs.map((x) => `<div class="order"><div style="display:flex;justify-content:space-between;gap:8px"><strong>فاتورة ${esc(x.receipt_no)} — ${Math.round(x.amount)} ج.م</strong><span class="chip ${RST[x.status][1]}">${RST[x.status][0]}</span></div>
+      <div class="small">${new Date(x.receipt_date).toLocaleDateString('ar-EG', {day: 'numeric', month: 'short'})} · ${esc(brName(x.branch))}${x.note ? ' · ' + esc(x.note) : ''}</div>
+      ${x.status === 'pending' ? `<button class="btn ghost sm" style="margin-top:6px" data-rcancel="${x.id}">إلغاء</button>` : ''}</div>`).join('') : '<p class="muted">لسه مفيش فواتير — ابدأ بأول ختم 🌿</p>'}
+    ${(st.rewards || []).filter((w) => w.status === 'used').length ? `<p class="small" style="margin-top:8px">🏆 جوايز استخدمتها: ${st.rewards.filter((w) => w.status === 'used').length}</p>` : ''}</div>`;
+}
+function notesPanel() {
+  const ns = (S.st && S.st.notes) || [];
+  return `<div class="notes" id="notes-bg"><div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><h2>🔔 الإشعارات</h2><button class="btn ghost sm" id="notes-x">✕</button></div>
+    ${ns.length ? ns.map((n) => `<div class="note${n.read ? '' : ' new'}"${n.tab ? ` data-go="${esc(n.tab)}" style="cursor:pointer"` : ''}><div style="font-size:22px">${esc(n.icon || '🔔')}</div><div><strong>${esc(n.title)}</strong>${n.body ? `<div class="muted">${esc(n.body)}</div>` : ''}
+      <div class="small">${new Date(n.at).toLocaleString('ar-EG', {day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'})}</div></div></div>`).join('') : '<p class="muted">مفيش إشعارات</p>'}</div></div>`;
+}
+function confetti() {
+  const c = document.createElement('canvas'); c.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:60'; document.body.appendChild(c);
+  const x = c.getContext('2d'), W = c.width = innerWidth, H = c.height = innerHeight, cols = ['#0E6B30', '#038DD6', '#fde047', '#f59e0b', '#22c55e', '#ec4899'];
+  const P = Array.from({length: 140}, () => ({x: W / 2, y: H * 0.4, vx: (Math.random() - 0.5) * 14, vy: -Math.random() * 16 - 4, s: 5 + Math.random() * 7, r: Math.random() * 6, c: cols[Math.floor(Math.random() * cols.length)]}));
+  const t0 = performance.now();
+  (function f(t) { const k = (t - t0) / 1000; x.clearRect(0, 0, W, H); P.forEach((p) => { p.vy += 0.4; p.x += p.vx; p.y += p.vy; p.r += 0.2; x.save(); x.translate(p.x, p.y); x.rotate(p.r); x.globalAlpha = Math.max(0, 1 - k / 2.6); x.fillStyle = p.c; x.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); x.restore(); });
+    if (k < 2.6) requestAnimationFrame(f); else c.remove(); })(t0);
+}
+
 function render() {
   const app = $('app');
   if (!S.me) { app.innerHTML = authScreen(); bind(); return; }
-  const tabs = [['home', '🏠', 'الرئيسية'], ['order', '🛍️', 'اطلب'], ['orders', '📋', 'طلباتي'], ['file', '👤', 'ملفي']];
-  app.innerHTML = ({home: homeTab, order: orderTab, orders: ordersTab, file: fileTab}[S.tab] || homeTab)() +
-    `<nav class="nav">${tabs.map(([k, i, l]) => `<button class="${S.tab === k ? 'on' : ''}" data-go="${k}"><span>${i}</span>${l}</button>`).join('')}</nav>`;
+  const tabs = [['home', '🏠', 'الرئيسية'], ['order', '🛍️', 'اطلب'], ...(S.st ? [['stamps', '🎯', 'بطاقتي']] : []), ['orders', '📋', 'طلباتي'], ['file', '👤', 'ملفي']];
+  app.innerHTML = ({home: homeTab, order: orderTab, orders: ordersTab, file: fileTab, stamps: stampsTab}[S.tab] || homeTab)() +
+    `<nav class="nav">${tabs.map(([k, i, l]) => `<button class="${S.tab === k ? 'on' : ''}" data-go="${k}"><span>${i}</span>${l}</button>`).join('')}</nav>` + (S.notesOpen ? notesPanel() : '');
   bind();
+  S.pop = -1;
+  if (S.celebrate) { const c = S.celebrate; S.celebrate = null; setTimeout(() => { confetti(); toast(c === 'card' ? '🎉 بطاقتك اكتملت — جايزتك جاهزة!' : '🌿 ختم جديد على بطاقتك!'); }, 300); }
 }
 
 // ---------------------------------------------------------------- photo (shrunk to max 1400 px, about 0.5–1 MB)
-function readPhoto(file) {
+function readPhoto(file, key = 'img') {
   if (!file) return;
   if (file.size > 60 * 1024 * 1024) { toast('الصورة كبيرة جداً', true); return; }
   const img = new Image(), url = URL.createObjectURL(file);
@@ -238,18 +330,18 @@ function readPhoto(file) {
     URL.revokeObjectURL(url);
     const k = Math.min(1, 1400 / Math.max(img.naturalWidth, img.naturalHeight)), w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
     const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h);
-    S.img = c.toDataURL('image/jpeg', 0.8); render();
+    S[key] = c.toDataURL('image/jpeg', 0.8); render();
   };
   img.src = url;
 }
-document.addEventListener('change', (e) => { if (e.target && (e.target.id === 'o-cam' || e.target.id === 'o-gal')) { readPhoto(e.target.files && e.target.files[0]); e.target.value = ''; } });
+document.addEventListener('change', (e) => { const id = e.target && e.target.id; if (['o-cam', 'o-gal', 'r-cam', 'r-gal'].includes(id)) { readPhoto(e.target.files && e.target.files[0], id[0] === 'r' ? 'rimg' : 'img'); e.target.value = ''; } });
 
 // ---------------------------------------------------------------- actions
 async function busy(btn, fn) { if (S.busy) return; S.busy = true; const t = btn && btn.textContent; if (btn) { btn.disabled = true; btn.textContent = '⏳ …'; } try { await fn(); } catch (e) { toast(errMsg(e), true); } finally { S.busy = false; if (btn && document.body.contains(btn)) { btn.disabled = false; btn.textContent = t; } } }
 function signedIn(token) { S.token = token; localStorage.setItem(TK, token); }
 function bind() {
   document.querySelectorAll('[data-auth]').forEach((b) => b.onclick = () => { S.auth = b.dataset.auth; render(); });
-  document.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => { S.tab = b.dataset.go; render(); window.scrollTo(0, 0); });
+  document.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => { S.tab = b.dataset.go; S.notesOpen = false; (S.st?.notes || []).forEach((n) => { if (n.readLater) n.read = true; }); render(); window.scrollTo(0, 0); });
   $('l-go')?.addEventListener('click', (e) => busy(e.target, async () => {
     const r = await rpc('cust_login', {p_phone: en($('l-phone').value), p_password: $('l-pass').value});
     signedIn(r.token); await loadMe(); S.tab = 'home'; render(); toast('أهلاً بك 👋');
@@ -261,6 +353,18 @@ function bind() {
     signedIn(r.token); await loadMe(); S.tab = 'home'; render(); toast('تم إنشاء حسابك 🎉 — كوبون الخصم في الصفحة الرئيسية');
   }));
   $('o-noimg')?.addEventListener('click', (e) => { e.preventDefault(); S.img = null; render(); });
+  $('r-noimg')?.addEventListener('click', (e) => { e.preventDefault(); S.rimg = null; render(); });
+  $('r-go')?.addEventListener('click', (e) => busy(e.target, async () => {
+    if (!S.rimg) throw new Error('stamp_photo');
+    await rpc('cust_receipt_send', {p_token: S.token, p_branch: $('r-branch').value, p_receipt_no: en($('r-no').value).trim(), p_amount: +en($('r-amount').value) || null, p_date: $('r-date').value || null, p_image: S.rimg});
+    S.rimg = null; await loadStamps(); render(); window.scrollTo(0, document.body.scrollHeight); toast('اتبعتت للمراجعة ✓ — هيوصلك إشعار لما تتختم 🌿');
+  }));
+  document.querySelectorAll('[data-rcancel]').forEach((b) => b.onclick = () => { if (confirm('إلغاء الفاتورة؟')) busy(b, async () => { await rpc('cust_receipt_cancel', {p_token: S.token, p_id: +b.dataset.rcancel}); await loadStamps(); render(); }); });
+  $('bell')?.addEventListener('click', async () => { S.notesOpen = true; render(); if ((S.st.notes || []).some((n) => !n.read)) { try { await rpc('cust_notes_read', {p_token: S.token}); S.st.notes.forEach((n) => { n.readLater = true; }); } catch {} } });
+  const closeNotes = () => { S.notesOpen = false; (S.st?.notes || []).forEach((n) => { if (n.readLater) n.read = true; }); render(); };
+  $('notes-x')?.addEventListener('click', closeNotes);
+  $('notes-bg')?.addEventListener('click', (e) => { if (e.target.id === 'notes-bg') closeNotes(); });
+
   $('o-go')?.addEventListener('click', (e) => busy(e.target, async () => {
     await rpc('cust_order', {p_token: S.token, p_branch: $('o-branch').value, p_kind: $('o-kind').value, p_details: $('o-details').value, p_image: S.img});
     S.img = null; await loadMe(); S.tab = 'orders'; render(); toast('تم إرسال طلبك ✓ — سيتواصل معك الصيدلي قريباً');
