@@ -786,8 +786,7 @@ function buildEmpView(empId){
   const e=employees.find(x=>x.id===empId);
   const months={};allMonthKeys().forEach(mk=>{months[mk]=empMonthStats(e,mk)});
   const ms={};Object.entries(missions||{}).forEach(([mk,arr])=>{const mine=(arr||[]).filter(m=>m.empId===empId);if(mine.length)ms[mk]=mine});
-  const team={};Object.keys(missions||{}).forEach(mk=>{if((missions[mk]||[]).length)team[mk]=taskCounts(mk).map(({id,name,total,done})=>({id,name,total,done}))});
-  return{teamTasks:team,emp:{id:e.id,name:e.name,role:e.role,shift:e.shift,commPct:e.commPct,canUploadPhoto:!!e.canUploadPhoto,noGeo:!!e.noGeo,noLatePen:!!e.noLatePen,fixedBonus:e.fixedBonus||0,hourRate:e.hourRate,scheduledTime:e.scheduledTime,branch:state.branch,branchName:branchName(state.branch),cfg:branchCfg()},months,missions:ms,messages:messages.filter(m=>m.to===empId)};
+  return{emp:{id:e.id,name:e.name,role:e.role,shift:e.shift,commPct:e.commPct,canUploadPhoto:!!e.canUploadPhoto,noGeo:!!e.noGeo,noLatePen:!!e.noLatePen,fixedBonus:e.fixedBonus||0,hourRate:e.hourRate,scheduledTime:e.scheduledTime,branch:state.branch,branchName:branchName(state.branch),cfg:branchCfg()},months,missions:ms,messages:messages.filter(m=>m.to===empId)};
 }
 function lbBadges(empId,mk){return empBadges(empId,mk).map(x=>{const b=badgeOf(x);return{icon:b.icon,name:b.name}})}
 function buildLeaderboard(){const out={};allMonthKeys().forEach(mk=>{out[mk]=employees.map(e=>({id:e.id,name:e.name,role:e.role,kpi:getKPI(e.id,mk),badges:lbBadges(e.id,mk)}))});return out}
@@ -860,15 +859,6 @@ function taskBalanceCard(mk){
       <td style="color:var(--success);font-weight:700">${c.done}</td><td style="color:${c.late?'var(--danger)':'var(--text3)'};font-weight:700">${c.late}</td><td>${c.open}</td>
       <td>${c.total?`<strong>${c.pct}%</strong>`:'—'}</td><td>${c.avg!=null?c.avg+'/100':'—'}</td><td style="color:var(--text2)">${last3[c.id]||0}</td></tr>`).join('')}
     </tbody></table></div></div>`;
-}
-// the employee's own counter + the team's counts (names and numbers only, no scores)
-function myTaskCounter(mk,my,team){
-  const done=my.filter(m=>['scored','review'].includes(missionState(m,mk))).length,late=my.filter(m=>missionState(m,mk)==='late').length,sc=my.filter(m=>m.score!==undefined);
-  const box=(n,l,c)=>`<div class="card-sm" style="text-align:center;flex:1;min-width:90px"><div style="font-size:24px;font-weight:800;color:${c}">${n}</div><div style="font-size:12px;color:var(--text2)">${l}</div></div>`;
-  const tm=(team||[]).slice().sort((a,b)=>b.total-a.total||a.name.localeCompare(b.name,'ar')),max=Math.max(1,...tm.map(c=>c.total));
-  return`<div class="card" style="margin-bottom:14px"><h3 style="margin-bottom:10px">📊 مهامي — ${MONTHS_AR[state.month]}</h3>
-    <div style="display:flex;gap:8px;flex-wrap:wrap">${box(my.length,'مهمة اتسلمتلي','var(--accent3)')}${box(done,'أنجزتها','var(--success)')}${box(late,'متأخرة',late?'var(--danger)':'var(--text3)')}${box(sc.length?Math.round(sc.reduce((t,m)=>t+ +m.score,0)/sc.length):'—','متوسط تقييمي','var(--gold2)')}</div>
-    ${tm.length>1?`<details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700;font-size:13px">👥 مهام الفريق الشهر ده</summary><div style="margin-top:8px">${tm.map(c=>`<div style="display:flex;align-items:center;gap:8px;padding:5px 0;font-size:13px"><span style="width:110px;font-weight:${c.id===state.user.empId?'800':'500'}">${esc(c.name)}</span><div style="flex:1;height:8px;background:var(--bg3);border-radius:6px;overflow:hidden"><div style="height:100%;width:${Math.round(c.total/max*100)}%;background:var(--accent)"></div></div><span style="white-space:nowrap;color:var(--text2)">${tasksTxt(c.total)} · أنجز ${c.done}</span></div>`).join('')}</div></details>`:''}</div>`;
 }
 function empMessages(empId){if(isStaff())return messages.filter(m=>m.to===empId);const own=myView?.messages||[];return _inOtherView?own:own.concat(...Object.values(myOtherViews||{}).map(v=>v.messages||[]))}
 function rankedFor(mk){
@@ -1599,7 +1589,6 @@ function renderMyMissions(){
     ${canUpload?`<div style="background:rgba(16,185,129,.08);border:1px solid rgba(16,185,129,.25);border-radius:8px;padding:10px 14px;font-size:13px;color:#15803d;flex:1">📷 يمكنك رفع صور لمهامك المكتملة</div>`:`<div style="background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:10px 14px;font-size:13px;color:var(--text3);flex:1">🚫 لا تملك صلاحية رفع الصور حالياً</div>`}
     ${newlyRatedCount>0?`<div style="background:rgba(245,166,35,.08);border:1px solid rgba(245,166,35,.25);border-radius:8px;padding:10px 14px;font-size:13px;color:var(--gold2)">⭐ ${newlyRatedCount} مهمة تم تقييمها</div>`:''}
   </div>
-  ${myTaskCounter(mk,my,isStaff()?taskCounts(mk).map(({id,name,total,done})=>({id,name,total,done})):((myView?.teamTasks||{})[mk]||[]))}
   ${my.length===0?'<div class="card" style="text-align:center;color:var(--text3);padding:40px">لا توجد مهام مسندة إليك هذا الشهر</div>':''}
   ${my.map(m=>missionCard(m,true,canUpload)).join('')}`;
   // Mark newly-rated missions as seen (after this screen is drawn)
