@@ -38,7 +38,7 @@ textarea{min-height:80px;resize:vertical}
 .coupon{background:linear-gradient(135deg,var(--green),var(--sky));color:#fff;border:none}
 .coupon .code{font-size:26px;font-weight:800;letter-spacing:3px;direction:ltr;text-align:center;background:rgba(255,255,255,.15);border-radius:10px;padding:8px;margin:8px 0}
 .nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--border);display:flex;justify-content:space-around;padding:6px 0 calc(6px + env(safe-area-inset-bottom));z-index:10}
-.nav button{border:none;background:none;font-family:inherit;font-size:11px;font-weight:700;color:var(--text3);display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer;padding:4px 10px}
+.nav button{border:none;background:none;font-family:inherit;font-size:11px;font-weight:700;color:var(--text3);display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer;padding:4px 4px;flex:1;min-width:0;white-space:nowrap}
 .nav button span{font-size:20px}.nav button.on{color:var(--green)}
 .toast{position:fixed;top:14px;left:50%;transform:translateX(-50%);background:#14261b;color:#fff;padding:10px 16px;border-radius:12px;font-weight:700;z-index:50;max-width:90vw;text-align:center}
 .toast.err{background:var(--danger)}
@@ -64,6 +64,14 @@ details summary{cursor:pointer;color:var(--sky);font-weight:700;font-size:13px}
 .notes{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:40;display:flex;justify-content:center;align-items:flex-start;padding:60px 12px}
 .notes .card{width:100%;max-width:480px;max-height:75vh;overflow:auto}
 .note{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)}.note:last-child{border:none}.note.new{background:#f0fdf4;margin:0 -16px;padding:10px 16px}
+.badges{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:8px}
+.badge{text-align:center;border:1px solid var(--border);border-radius:12px;padding:8px 2px;background:#f8faf9;filter:grayscale(1);opacity:.75}
+.badge.on{filter:none;opacity:1;background:linear-gradient(160deg,#fef9c3,#dcfce7);border-color:#fde047;box-shadow:0 2px 8px rgba(234,179,8,.25)}
+.badge .bi{font-size:26px;line-height:1.2}.badge .bt{font-size:10.5px;font-weight:800;line-height:1.25;min-height:26px}.badge .bp{font-size:10px;color:var(--text3);font-weight:700}
+.bar{height:6px;background:#e5ece7;border-radius:6px;overflow:hidden;margin:3px 4px}.bar i{display:block;height:100%;background:linear-gradient(90deg,#22c55e,#038DD6);border-radius:6px}
+.hsub button{display:flex;flex-direction:column;align-items:center;font-size:12px;padding:6px 2px}.hsub button span{font-size:18px}
+.dose{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--border)}.dose:last-of-type{border:none}.dose.done{opacity:.6}
+.vac{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border)}.vac.done b{color:var(--green2)}.vac.late b{color:var(--danger)}
 </style>
 </head>
 <body>
@@ -78,7 +86,7 @@ const SUPABASE_URL = 'https://hxckdhdwafdxjntuohlw.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_jQBQuv-pIhHqEDHw7DbL4Q_EPcYvsSO';
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {auth: {persistSession: false, autoRefreshToken: false}});
 const TK = 'ek_cust_token';
-const S = {token: localStorage.getItem(TK), me: null, branches: [], tab: 'home', auth: 'login', img: null, rimg: null, busy: false, st: null, notesOpen: false, pop: -1};
+const S = {token: localStorage.getItem(TK), me: null, branches: [], tab: 'home', auth: 'login', img: null, rimg: null, busy: false, st: null, notesOpen: false, pop: -1, h: null, hsub: 'family', hform: null, rkind: 'bp', rwho: null, party: null};
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const en = (s) => String(s || '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
@@ -89,7 +97,9 @@ const ERR = {bad_phone: 'رقم الموبايل غير صحيح — مثال: 0
   empty_order: 'اكتب طلبك أو أرفق صورة الروشتة', too_many: 'طلبات كثيرة خلال ساعة — حاول لاحقاً أو تواصل مع الفرع', bad_image: 'الصورة غير صالحة', bad_branch: 'اختر الفرع',
   stamp_bad_no: 'اكتب رقم الفاتورة كما هو مطبوع عليها', stamp_min_amount: 'الفاتورة لازم تكون 100 ج.م أو أكثر', stamp_bad_amount: 'المبلغ غير صحيح',
   stamp_old: 'الفاتورة لازم تكون من آخر 7 أيام', stamp_photo: 'صوّر الفاتورة الأول 📸', stamp_used_receipt: 'الفاتورة دي اتسجلت قبل كده',
-  stamp_one_a_day: 'ختم واحد بس في اليوم — عندك فاتورة لنفس اليوم', stamp_too_many: 'عندك 3 فواتير مستنية المراجعة — استنى لما تتراجع'};
+  stamp_one_a_day: 'ختم واحد بس في اليوم — عندك فاتورة لنفس اليوم', stamp_too_many: 'عندك 3 فواتير مستنية المراجعة — استنى لما تتراجع',
+  health_bad_date: 'التاريخ غير صحيح', health_bad_age: 'العمر غير صحيح', health_too_many: 'وصلت للحد الأقصى', health_medicine: 'اكتب اسم الدوا',
+  health_times: 'اختار ميعاد واحد على الأقل (6 بالكتير)', health_bad_value: 'القيمة دي مش منطقية — راجع الرقم', health_vaccine: 'اكتب اسم التطعيم وميعاده', not_found: 'غير موجود'};
 const errMsg = (e) => { const m = String((e && e.message) || e); for (const k in ERR) if (m.includes(k)) return ERR[k]; return /fetch|network/i.test(m) ? 'لا يوجد اتصال بالإنترنت' : m; };
 function toast(msg, err) { document.querySelectorAll('.toast').forEach((t) => t.remove()); const t = document.createElement('div'); t.className = 'toast' + (err ? ' err' : ''); t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 3500); }
 async function rpc(fn, args) { const {data, error} = await sb.rpc(fn, args); if (error) throw error; if (data && data.error) throw new Error(data.error); return data; }
@@ -100,7 +110,7 @@ async function loadMe() {
   if (!S.token) { S.me = null; return; }
   try { S.me = await rpc('cust_me', {p_token: S.token}); }
   catch (e) { if (/not_signed_in/.test(e.message)) { localStorage.removeItem(TK); S.token = null; S.me = null; } else toast(errMsg(e), true); }
-  await loadStamps();
+  await loadHealth(); await loadStamps();   // health first: a new badge can add a gift stamp
 }
 // 🎯 stamp card + in-app notifications (supabase-cust-stamps.sql); quietly absent until that file is installed
 const SEEN = 'ek_stamps_seen';
@@ -118,7 +128,7 @@ async function pollStamps() {
   await loadStamps();
   if (JSON.stringify(S.st && [S.st.stamps, S.st.cards_done, (S.st.notes || []).length]) !== before) render();
 }
-async function start() { await Promise.all([loadBranches(), loadMe()]); render(); setInterval(refreshBranches, 60000); setInterval(pollStamps, 60000); }
+async function start() { const t = new URLSearchParams(location.search).get('tab'); if (t) S.tab = t; await Promise.all([loadBranches(), loadMe()]); render(); setInterval(refreshBranches, 60000); setInterval(pollStamps, 60000); }
 // every minute: only the branch-status box is redrawn — never the forms (redrawing the page wiped what the customer was typing)
 async function refreshBranches() { await loadBranches(); const box = $('branch-cards'); if (box) box.innerHTML = branchCards(); }
 
@@ -202,6 +212,7 @@ function homeTab() {
   ${c.code && !c.used ? `<div class="card coupon"><div style="font-weight:800">🎁 كوبون خصم 5% على طلبك القادم</div><div class="code">${esc(c.code)}</div><div style="font-size:12px;opacity:.9">بحد أقصى 50 ج.م — مرة واحدة. أظهر الكود للصيدلي عند الدفع.</div></div>` : ''}
   ${m.verified ? '' : `<div class="card" style="border-color:#fde68a;background:#fffbeb"><strong>📍 خطوة أخيرة عند زيارتك القادمة</strong><p class="muted">قل للصيدلي إن عندك حساب في التطبيق، ليؤكّده (10 ثوانٍ). بعدها ترى ملف متابعتك الكامل في الصيدلية.</p></div>`}
   ${S.st ? stampCard(true) : ''}
+  ${homeHealth()}
   <div class="card"><h2>🏢 فروعنا الآن</h2><div id="branch-cards">${branchCards()}</div></div>
   <button class="btn" data-go="order">🛍️ اطلب علاجك الآن</button>`;
 }
@@ -245,9 +256,8 @@ function fileTab() {
     <div class="row"><div><label>العمر</label><input id="p-age" type="number" value="${esc(m.age || '')}"></div>
       <div><label>النوع</label><select id="p-gender"><option value="">—</option>${['ذكر', 'أنثى'].map((g) => `<option${m.gender === g ? ' selected' : ''}>${g}</option>`).join('')}</select></div></div>
     <label>الفرع الأقرب</label><select id="p-branch">${S.branches.map((b) => `<option value="${esc(b.id)}"${b.id === m.branch ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select>
-    <label>أمراض مزمنة / حالات صحية</label><input id="p-cond" value="${esc(m.conditions || '')}">
-    <label>أدويتي</label><textarea id="p-meds">${esc(m.medications || '')}</textarea>
-    <label>حساسية من أدوية</label><input id="p-all" value="${esc(m.allergies || '')}">
+    ${S.h && S.h.missing.length ? `<div class="chip warn" style="margin-top:8px">🎁 كمّل: ${S.h.missing.map(esc).join('، ')} — وخد ختم هدية على بطاقتك</div>` : ''}
+    ${noneField('p-cond', 'أمراض مزمنة / حالات صحية', m.conditions)}${noneField('p-meds', 'أدويتي', m.medications, true)}${noneField('p-all', 'حساسية من أدوية', m.allergies)}
     <button class="btn" id="p-save" style="margin-top:12px">💾 حفظ</button></div>
   <div class="card"><h3>🔑 تغيير كلمة المرور</h3>
     <label>الحالية</label><input id="pw-old" type="password"><label>الجديدة</label><input id="pw-new" type="password">
@@ -289,7 +299,7 @@ function stampsTab() {
     <label>تاريخ الفاتورة</label><input id="r-date" type="date" value="${today}" max="${today}">
     <button class="btn" id="r-go" style="margin-top:14px">إرسال للمراجعة 🚀</button>
     <p class="small" style="margin-top:8px">• ختم واحد في اليوم · الفاتورة بتتحسب مرة واحدة بس · لو الفاتورة اترجعت الختم بيتشال · 5 أختام = خصم 10% على فاتورة واحدة أو هدية من الفرع</p></div>
-  <div class="card"><h2>🧾 فواتيري</h2>${rs.length ? rs.map((x) => `<div class="order"><div style="display:flex;justify-content:space-between;gap:8px"><strong>فاتورة ${esc(x.receipt_no)} — ${Math.round(x.amount)} ج.م</strong><span class="chip ${RST[x.status][1]}">${RST[x.status][0]}</span></div>
+  <div class="card"><h2>🧾 فواتيري</h2>${rs.length ? rs.map((x) => /^BONUS-/.test(x.receipt_no) ? `<div class="order"><div style="display:flex;justify-content:space-between;gap:8px"><strong>🎁 ختم هدية</strong><span class="chip ${RST[x.status][1]}">${RST[x.status][0]}</span></div><div class="small">${esc(x.note || '')}</div></div>` : `<div class="order"><div style="display:flex;justify-content:space-between;gap:8px"><strong>فاتورة ${esc(x.receipt_no)} — ${Math.round(x.amount)} ج.م</strong><span class="chip ${RST[x.status][1]}">${RST[x.status][0]}</span></div>
       <div class="small">${new Date(x.receipt_date).toLocaleDateString('ar-EG', {day: 'numeric', month: 'short'})} · ${esc(brName(x.branch))}${x.note ? ' · ' + esc(x.note) : ''}</div>
       ${x.status === 'pending' ? `<button class="btn ghost sm" style="margin-top:6px" data-rcancel="${x.id}">إلغاء</button>` : ''}</div>`).join('') : '<p class="muted">لسه مفيش فواتير — ابدأ بأول ختم 🌿</p>'}
     ${(st.rewards || []).filter((w) => w.status === 'used').length ? `<p class="small" style="margin-top:8px">🏆 جوايز استخدمتها: ${st.rewards.filter((w) => w.status === 'used').length}</p>` : ''}</div>`;
@@ -309,14 +319,266 @@ function confetti() {
     if (k < 2.6) requestAnimationFrame(f); else c.remove(); })(t0);
 }
 
+// ---------------------------------------------------------------- ❤️ family health (supabase-cust-health.sql); quietly absent until installed
+async function loadHealth(celebrate) {
+  if (!S.token) { S.h = null; return; }
+  try { S.h = await rpc('cust_health', {p_token: S.token}); } catch { S.h = null; return; }
+  if (celebrate !== false) badgeParty(S.h.new_badges);
+}
+function badgeParty(codes) {
+  if (!codes || !codes.length || !S.h) return;
+  const b = (S.h.badges || []).find((x) => x.code === codes[0]);
+  S.party = b ? `${b.icon} شارة جديدة: ${b.title}${b.bonus ? ' — ومعاها ختم هدية 🎯' : ''}` : '🎉 شارة جديدة';
+}
+async function hdo(action, data, msg) {
+  const r = await rpc('cust_health_do', {p_token: S.token, p_action: action, p_data: data});
+  await loadHealth(false); if ((r.new_badges || []).length) { badgeParty(r.new_badges); await loadStamps(); }
+  S.hform = null; render(); if (msg && !S.party) toast(msg);
+  return r;
+}
+const REL = ['ابن', 'بنت', 'زوج', 'زوجة', 'أب', 'أم', 'أخ', 'أخت', 'جد', 'جدة', 'أخرى'];
+const who = (id) => (id ? ((S.h.members || []).find((m) => m.id === id) || {}).name || '' : 'أنا');
+const ageTxt = (m) => (m.months != null && m.months < 24 ? `${m.months} شهر` : m.age != null ? `${m.age} سنة` : '');
+const dShort = (d) => new Date(d + (String(d).length === 10 ? 'T12:00:00' : '')).toLocaleDateString('ar-EG', {day: 'numeric', month: 'short'});
+const daysTo = (d) => Math.round((new Date(d + 'T12:00:00') - new Date(S.h.today + 'T12:00:00')) / 864e5);
+// guide values only (not a diagnosis)
+function flag(r) {
+  const a = +r.v1, b = +r.v2;
+  if (r.kind === 'bp') {
+    if (a >= 180 || b >= 120) return ['🚨 عالي جداً — كلّم الصيدلي أو الطبيب دلوقتي', 'bad'];
+    if (a >= 140 || b >= 90) return ['⚠️ أعلى من الطبيعي', 'warn'];
+    if (a < 90 || b < 60) return ['⚠️ واطي', 'warn'];
+    return ['✓ طبيعي', 'ok'];
+  }
+  if (r.kind === 'sugar') {
+    if (a < 70) return ['🚨 واطي — خد حاجة مسكّرة وكلّم الصيدلي', 'bad'];
+    if (a >= 300) return ['🚨 عالي جداً — كلّم الصيدلي أو الطبيب', 'bad'];
+    if ((r.ctx === 'fasting' && a >= 126) || (r.ctx === 'after' && a >= 180) || a >= 200) return ['⚠️ أعلى من الطبيعي', 'warn'];
+    return ['✓ في الحدود', 'ok'];
+  }
+  return null;
+}
+const KINDS = {bp: ['🩸', 'الضغط', 'مم زئبق'], sugar: ['🍬', 'السكر', 'مجم/دسل'], weight: ['⚖️', 'الوزن', 'كجم']};
+const CTX = {fasting: 'صايم', after: 'بعد الأكل بساعتين', random: 'عشوائي'};
+const rVal = (r) => (r.kind === 'bp' ? `${+r.v1}/${+r.v2}` : `${+r.v1}`);
+const whoOpts = (sel) => `<option value="">أنا (${esc(S.me.name.split(' ')[0])})</option>` + (S.h.members || []).map((m) => `<option value="${m.id}"${m.id === sel ? ' selected' : ''}>${esc(m.name)}</option>`).join('');
+
+function badgesCard() {
+  const bs = S.h.badges || [], got = bs.filter((b) => b.earned).length;
+  return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><h2>🏅 شاراتي</h2><span class="chip ok">${got} / ${bs.length}</span></div>
+    <div class="badges">${bs.map((b) => `<div class="badge${b.earned ? ' on' : ''}" title="${esc(b.hint)}"><div class="bi">${b.icon}</div><div class="bt">${esc(b.title)}</div>
+      ${b.earned ? '<div class="bp">✓</div>' : `<div class="bar"><i style="width:${Math.round(100 * b.progress / b.goal)}%"></i></div><div class="bp">${b.progress}/${b.goal}${b.bonus ? ' · 🎁' : ''}</div>`}</div>`).join('')}</div>
+    ${(() => { const nx = bs.find((b) => !b.earned); return nx ? `<p class="small" style="margin-top:8px">${nx.icon} ${esc(nx.hint)}${nx.bonus ? ' — <b>وخد ختم هدية 🎁</b>' : ''}</p>` : '<p class="small" style="margin-top:8px">🎉 جمعت كل الشارات!</p>'; })()}</div>`;
+}
+function pushCard() {
+  if (S.h.push || localStorage.getItem('ek_push_dismiss')) return '';
+  return `<div class="card" style="border-color:#bae6fd;background:#f0f9ff"><strong>🔔 خلّي ميعاد الدوا يوصلك على الموبايل</strong>
+    <p class="muted">من غير ما تفتح التطبيق — تذكير الدوا والتطعيمات وأختام البطاقة.</p>
+    <div class="row" style="margin-top:8px"><button class="btn sky sm" id="push-on">🔔 فعّل التنبيهات</button><button class="btn ghost sm" id="push-later">بعدين</button></div></div>`;
+}
+function profileNudge() {
+  const miss = (S.h && S.h.missing) || [];
+  if (!miss.length) return '';
+  const pct = Math.round(100 * (5 - miss.length) / 5);
+  return `<div class="card" data-go="file" style="cursor:pointer;border-color:#fde68a;background:#fffbeb"><div style="display:flex;justify-content:space-between;align-items:center"><strong>🪪 ملفك الصحي ${pct}%</strong><span class="chip warn">🎁 ختم هدية</span></div>
+    <div class="bar" style="margin:8px 0"><i style="width:${pct}%"></i></div><div class="small">ناقص: ${miss.map(esc).join('، ')} — كمّله وخد ختم هدية على بطاقتك ←</div></div>`;
+}
+function todayDoses() {
+  const t = S.h.today, out = [];
+  (S.h.reminders || []).filter((r) => r.active && !r.over && r.start_date <= t).forEach((r) => r.times.forEach((s) => out.push({r, s, done: (S.h.doses || []).some((d) => d.r === r.id && d.day === t && d.slot === s)})));
+  return out.sort((a, b) => a.s.localeCompare(b.s));
+}
+function homeHealth() {
+  if (!S.h) return '';
+  const ds = todayDoses();
+  return profileNudge() + (ds.length ? `<div class="card" data-go="health" style="cursor:pointer"><div style="display:flex;justify-content:space-between;align-items:center"><strong>💊 جرعات النهارده</strong><span class="chip ${ds.every((d) => d.done) ? 'ok' : 'warn'}">${ds.filter((d) => d.done).length} / ${ds.length}</span></div>
+    ${S.h.streak ? `<div class="small">🔥 ${S.h.streak} ${S.h.streak === 1 ? 'يوم' : 'أيام'} ورا بعض في الميعاد</div>` : ''}</div>` : '');
+}
+
+function memberForm(m) {
+  m = m || {};
+  return `<div class="card" id="mform"><h3>${m.id ? '✏️ تعديل' : '➕ فرد جديد من العيلة'}</h3>
+    <label>الاسم</label><input id="m-name" value="${esc(m.name || '')}">
+    <div class="row"><div><label>القرابة</label><select id="m-rel">${REL.map((r) => `<option${m.relation === r ? ' selected' : ''}>${r}</option>`).join('')}</select></div>
+      <div><label>النوع</label><select id="m-gender"><option value="">—</option>${['ذكر', 'أنثى'].map((g) => `<option${m.gender === g ? ' selected' : ''}>${g}</option>`).join('')}</select></div></div>
+    <div class="row"><div><label>تاريخ الميلاد</label><input id="m-bd" type="date" max="${S.h.today}" value="${esc(m.birth_date || '')}"></div><div><label>أو العمر (سنين)</label><input id="m-age" type="number" min="0" max="120" value="${m.birth_date ? '' : esc(m.age ?? '')}"></div></div>
+    <p class="small">للأطفال: تاريخ الميلاد بيطلّعلك جدول التطعيمات بمواعيده 💉</p>
+    ${noneField('m-cond', 'أمراض مزمنة / حالات صحية', m.conditions)}${noneField('m-meds', 'أدوية بياخدها', m.medications, true)}${noneField('m-all', 'حساسية من أدوية أو أكل', m.allergies)}
+    <div class="row" style="margin-top:12px"><button class="btn" id="m-save" data-id="${m.id || ''}">💾 حفظ</button><button class="btn ghost" data-hcancel>إلغاء</button></div></div>`;
+}
+// a field with a «لا يوجد» shortcut (an answered «nothing» completes the file)
+const noneField = (id, lbl, v, area) => `<label>${lbl}</label><div style="display:flex;gap:6px;align-items:flex-start">${area ? `<textarea id="${id}" style="min-height:60px">${esc(v || '')}</textarea>` : `<input id="${id}" value="${esc(v || '')}">`}<button type="button" class="btn ghost sm" data-none="${id}" style="white-space:nowrap">لا يوجد</button></div>`;
+
+const isNone = (v) => /^\s*(لا يوجد|لا|مفيش|none|no)\s*$/i.test(v || '');
+const allergyLine = (v) => (!v ? '' : `<div class="small" style="color:${isNone(v) ? 'var(--text2)' : 'var(--danger)'}"><b>الحساسية:</b> ${esc(v)}</div>`);
+function familySub() {
+  const m = S.me, ms = S.h.members || [];
+  if (S.hform && S.hform.t === 'member') return memberForm(ms.find((x) => x.id === S.hform.id));
+  const line = (k, v) => (v ? `<div class="small" style="color:var(--text2)"><b>${k}:</b> ${esc(v)}</div>` : '');
+  return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><strong>👤 أنا — ${esc(m.name)}</strong><button class="btn ghost sm" data-go="file">✏️ تعديل</button></div>
+      <div class="small">${[m.age ? m.age + ' سنة' : '', m.gender || ''].filter(Boolean).join(' · ')}</div>
+      ${line('الأمراض', m.conditions)}${line('الأدوية', m.medications)}${allergyLine(m.allergies)}
+      ${S.h.missing.length ? `<div class="chip warn" style="margin-top:6px">ناقص: ${S.h.missing.map(esc).join('، ')}</div>` : '<div class="chip ok" style="margin-top:6px">✓ ملفك كامل</div>'}</div>
+    ${ms.map((x) => `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><strong>${x.gender === 'أنثى' ? '👩' : '👦'} ${esc(x.name)} <span class="small">${esc(x.relation || '')}${ageTxt(x) ? ' · ' + ageTxt(x) : ''}</span></strong>
+        <span><button class="btn ghost sm" data-medit="${x.id}">✏️</button> <button class="btn ghost sm" data-mdel="${x.id}">🗑️</button></span></div>
+      ${line('الأمراض', x.conditions)}${line('الأدوية', x.medications)}${allergyLine(x.allergies)}
+      ${x.complete ? '' : '<div class="chip warn" style="margin-top:6px">كمّل العمر والأمراض والحساسية</div>'}</div>`).join('')}
+    <button class="btn" data-hnew="member">➕ ضيف فرد من العيلة</button>
+    <p class="small" style="margin-top:8px">🔒 بيانات العيلة بيشوفها صيادلة الكريم بس علشان يخدموكم — ومش بتتشارك مع أي حد.</p>`;
+}
+
+function medsSub() {
+  const rs = S.h.reminders || [], ds = todayDoses();
+  if (S.hform && S.hform.t === 'rem') {
+    const r = rs.find((x) => x.id === S.hform.id) || {times: S.hform.times || ['09:00']};
+    return `<div class="card"><h3>${r.id ? '✏️ تعديل التذكير' : '⏰ تذكير دوا جديد'}</h3>
+      <label>لمين؟</label><select id="r-who">${whoOpts(r.member_id)}</select>
+      <label>اسم الدوا</label><input id="rm-med" value="${esc(r.medicine || '')}" placeholder="مثال: كونكور 5">
+      <label>الجرعة (اختياري)</label><input id="rm-dose" value="${esc(r.dose || '')}" placeholder="مثال: قرص بعد الفطار">
+      <label>كام مرة في اليوم؟</label><div class="row">${[['مرة', ['09:00']], ['مرتين', ['09:00', '21:00']], ['3 مرات', ['08:00', '14:00', '20:00']], ['4', ['06:00', '12:00', '18:00', '00:00']]].map(([l, t]) => `<button type="button" class="btn ghost sm" data-preset="${t.join(',')}">${l}</button>`).join('')}</div>
+      <div id="rm-times">${r.times.map((t) => `<input type="time" class="rm-t" value="${t}" style="margin-top:6px">`).join('')}</div>
+      <label>لحد إمتى؟ (فاضي = على طول)</label><input id="rm-end" type="date" min="${S.h.today}" value="${esc(r.end_date || '')}">
+      <div class="row" style="margin-top:12px"><button class="btn" id="rm-save" data-id="${r.id || ''}">💾 حفظ</button><button class="btn ghost" data-hcancel>إلغاء</button></div></div>`;
+  }
+  return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><h2>💊 النهارده</h2>${S.h.streak ? `<span class="chip ok">🔥 ${S.h.streak} ${S.h.streak === 1 ? 'يوم' : 'أيام'}</span>` : ''}</div>
+      ${ds.length ? ds.map((d) => `<div class="dose${d.done ? ' done' : ''}"><div><b dir="ltr">${t12(d.s)}</b> · ${esc(d.r.medicine)}${d.r.dose ? ` <span class="small">${esc(d.r.dose)}</span>` : ''}${d.r.member_id ? `<div class="small">لـ ${esc(who(d.r.member_id))}</div>` : ''}</div>
+        <button class="btn ${d.done ? 'ghost' : ''} sm" data-dose="${d.r.id}" data-slot="${d.s}" data-taken="${d.done ? 0 : 1}">${d.done ? '✓ اتاخد' : 'أخدته ✓'}</button></div>`).join('')
+      : '<p class="muted">ضيف أدويتك وهنفكّرك بمواعيدها ⏰</p>'}
+      <p class="small" style="margin-top:6px">علّم كل الجرعات 7 أيام ورا بعض وخد شارة 💊</p></div>
+    ${rs.length ? `<div class="card"><h3>⏰ التذكيرات</h3>${rs.map((r) => `<div class="order" style="${r.active && !r.over ? '' : 'opacity:.55'}"><div style="display:flex;justify-content:space-between;gap:6px;align-items:center"><div><strong>${esc(r.medicine)}</strong> <span class="small">${esc(who(r.member_id))}</span>
+        <div class="small" dir="rtl">${r.times.map(t12).join(' · ')}${r.end_date ? ' · لحد ' + dShort(r.end_date) : ''}${r.over ? ' · خلص' : r.active ? '' : ' · متوقف'}</div></div>
+        <span style="white-space:nowrap"><button class="btn ghost sm" data-redit="${r.id}">✏️</button> <button class="btn ghost sm" data-rpause="${r.id}">${r.active ? '⏸️' : '▶️'}</button> <button class="btn ghost sm" data-rdel="${r.id}">🗑️</button></span></div></div>`).join('')}</div>` : ''}
+    <button class="btn" data-hnew="rem">➕ تذكير دوا جديد</button>`;
+}
+
+function chart(rows, kind) {
+  const pts = rows.slice(0, 20).reverse();
+  if (pts.length < 2) return '<p class="small" style="text-align:center;padding:10px">سجّل قياسين على الأقل علشان يظهر الرسم 📈</p>';
+  const W = 320, H = 150, L = 30, R = 8, T = 10, B = 22, vals = pts.flatMap((p) => (kind === 'bp' ? [+p.v1, +p.v2] : [+p.v1]));
+  const refs = kind === 'bp' ? [140, 90] : kind === 'sugar' ? [70, 180] : [];
+  let lo = Math.min(...vals, ...refs), hi = Math.max(...vals, ...refs); const pad = (hi - lo) * 0.12 || 5; lo -= pad; hi += pad;
+  const x = (i) => L + (i * (W - L - R)) / (pts.length - 1), y = (v) => T + ((hi - v) * (H - T - B)) / (hi - lo);
+  const line = (k, c) => `<polyline fill="none" stroke="${c}" stroke-width="2.5" stroke-linejoin="round" points="${pts.map((p, i) => `${x(i).toFixed(1)},${y(+p[k]).toFixed(1)}`).join(' ')}"/>` + pts.map((p, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(+p[k]).toFixed(1)}" r="3.2" fill="${c}"/>`).join('');
+  const ticks = [lo + pad, (lo + hi) / 2, hi - pad].map((v) => `<text x="${L - 4}" y="${y(v) + 4}" text-anchor="end" font-size="10" fill="#8a978e">${Math.round(v)}</text>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;direction:ltr" role="img" aria-label="رسم القياسات">
+    ${refs.map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#f59e0b" stroke-dasharray="4 4" stroke-width="1"/><text x="${W - R}" y="${y(v) - 3}" text-anchor="end" font-size="9" fill="#b7791f">${v}</text>`).join('')}
+    ${ticks}${kind === 'bp' ? line('v1', '#dc2626') + line('v2', '#038DD6') : line('v1', kind === 'sugar' ? '#7c3aed' : '#0E6B30')}
+    <text x="${L}" y="${H - 6}" font-size="10" fill="#8a978e">${dShort(pts[0].at.slice(0, 10))}</text><text x="${W - R}" y="${H - 6}" text-anchor="end" font-size="10" fill="#8a978e">${dShort(pts[pts.length - 1].at.slice(0, 10))}</text></svg>
+    ${kind === 'bp' ? '<div class="small" style="text-align:center"><span style="color:#dc2626">● الانقباضي</span> · <span style="color:#038DD6">● الانبساطي</span> · <span style="color:#b7791f">- - 140/90</span></div>' : ''}`;
+}
+function readingsSub() {
+  const k = S.rkind || 'bp', w = S.rwho || null, rows = (S.h.readings || []).filter((r) => r.kind === k && (r.member_id || null) === w);
+  const now = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
+  return `<div class="card"><div class="tabs" style="margin-bottom:8px">${Object.entries(KINDS).map(([c, [i, l]]) => `<button class="${k === c ? 'on' : ''}" data-rkind="${c}">${i} ${l}</button>`).join('')}</div>
+      <label>لمين؟</label><select id="rd-who">${whoOpts(w)}</select>
+      ${k === 'bp' ? `<div class="row"><div><label>الانقباضي (العالي)</label><input id="rd-a" type="number" inputmode="numeric" placeholder="120"></div><div><label>الانبساطي (الواطي)</label><input id="rd-b" type="number" inputmode="numeric" placeholder="80"></div></div>`
+        : k === 'sugar' ? `<div class="row"><div><label>السكر (مجم/دسل)</label><input id="rd-a" type="number" inputmode="numeric" placeholder="110"></div><div><label>إمتى؟</label><select id="rd-ctx">${Object.entries(CTX).map(([c, l]) => `<option value="${c}">${l}</option>`).join('')}</select></div></div>`
+        : '<label>الوزن (كجم)</label><input id="rd-a" type="number" inputmode="decimal" step="0.1" placeholder="75">'}
+      <label>الوقت</label><input id="rd-at" type="datetime-local" value="${now}" max="${now}">
+      <button class="btn" id="rd-save" style="margin-top:12px">➕ سجّل القياس</button></div>
+    <div class="card"><h3>📈 ${KINDS[k][1]} — ${esc(who(w))}</h3>${chart(rows, k)}
+      ${rows.slice(0, 12).map((r) => { const f = flag(r); return `<div class="order" style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div><b dir="ltr">${rVal(r)}</b> <span class="small">${KINDS[k][2]}${r.ctx ? ' · ' + CTX[r.ctx] : ''}</span>
+        <div class="small">${new Date(r.at).toLocaleString('ar-EG', {weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'})}</div></div>
+        <span>${f ? `<span class="chip ${f[1]}">${f[0]}</span>` : ''}<button class="btn ghost sm" data-rddel="${r.id}" aria-label="حذف">🗑️</button></span></div>`; }).join('')}
+      ${rows.length ? '' : '<p class="muted">لسه مفيش قياسات</p>'}
+      <p class="small" style="margin-top:8px">الألوان استرشادية ومش تشخيص — لو القياس عالي أو واطي كلّم الصيدلي أو طبيبك. سجّل كل أسبوع وخد شارة 📈</p></div>`;
+}
+
+function vaccinesSub() {
+  const ms = S.h.members || [], vs = S.h.vaccines || [];
+  const kids = ms.filter((m) => vs.some((v) => v.member_id === m.id) || (m.age != null && m.age < 6));
+  if (S.hform && S.hform.t === 'vac') {
+    return `<div class="card"><h3>💉 تطعيم جديد</h3><label>لمين؟</label><select id="v-who">${ms.map((m) => `<option value="${m.id}"${m.id === S.hform.member ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select>
+      <label>اسم التطعيم</label><input id="v-name" placeholder="مثال: الروتا / المكورات الرئوية / الإنفلونزا"><label>الميعاد</label><input id="v-due" type="date" value="${S.h.today}">
+      <div class="row" style="margin-top:12px"><button class="btn" id="v-save">💾 حفظ</button><button class="btn ghost" data-hcancel>إلغاء</button></div></div>`;
+  }
+  if (!ms.length) return '<div class="card"><p class="muted">ضيف أطفالك من «العيلة» بتاريخ الميلاد، ويطلعلك جدول التطعيمات بمواعيده ⏰</p><button class="btn" data-hsub="family" style="margin-top:8px">👨‍👩‍👧 العيلة</button></div>';
+  return (kids.length ? kids.map((m) => {
+    const mine = vs.filter((v) => v.member_id === m.id), late = mine.filter((v) => v.late).length, next = mine.find((v) => !v.done_date && !v.late);
+    return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><h3>👶 ${esc(m.name)} <span class="small">${ageTxt(m)}</span></h3>${late ? `<span class="chip bad">${late} متأخر</span>` : mine.length && !next ? '<span class="chip ok">✓ كامل</span>' : ''}</div>
+      ${!m.birth_date && !mine.length ? `<p class="small">ضيف تاريخ الميلاد علشان يطلع جدول التطعيمات <button class="btn ghost sm" data-medit="${m.id}" data-sub="family">✏️</button></p>` : ''}
+      ${mine.map((v) => { const n = daysTo(v.due_date); return `<div class="vac${v.done_date ? ' done' : v.late ? ' late' : ''}"><div><b>${esc(v.name)}</b><div class="small">${dShort(v.due_date)} · ${v.done_date ? '✅ اتعمل' : v.late ? '⚠️ متأخر — لو اتعمل علّمه' : n === 0 ? '⏰ النهارده' : n <= 30 ? `⏰ بعد ${n} يوم` : 'لسه'}</div></div>
+        <span style="white-space:nowrap">${v.done_date ? `<button class="btn ghost sm" data-vundo="${v.id}">تراجع</button>` : n <= 30 ? `<button class="btn sm" data-vdone="${v.id}" data-due="${v.due_date}">✓ اتعمل</button>` : ''} <button class="btn ghost sm" data-vdel="${v.id}" aria-label="حذف">🗑️</button></span></div>`; }).join('')}
+      <button class="btn ghost sm" data-hnew="vac" data-member="${m.id}" style="margin-top:8px">➕ تطعيم تاني</button></div>`;
+  }).join('') : '<div class="card"><p class="muted">مفيش أطفال تحت 6 سنين — تقدر تضيف أي تطعيم (زي الإنفلونزا) لأي فرد.</p></div>')
+    + `<button class="btn ghost" data-hnew="vac">➕ تطعيم لأي فرد</button>
+    <p class="small" style="margin-top:8px">💉 الجدول هو التطعيمات الإجبارية المعتادة في مصر — راجعه مع كارت تطعيم الطفل وعدّل اللي يختلف. هنفكّرك قبل الميعاد بـ 3 أيام ويوم الميعاد.</p>`;
+}
+
+const HSUB = [['family', '👨‍👩‍👧', 'العيلة'], ['meds', '💊', 'الأدوية'], ['readings', '📈', 'القياسات'], ['vaccines', '💉', 'التطعيمات']];
+function healthTab() {
+  if (!S.h) return `${header()}<div class="card"><p class="muted">الملف الصحي مش متاح دلوقتي</p></div>`;
+  const sub = S.hsub || 'family';
+  return `${header()}${badgesCard()}${pushCard()}
+    <div class="tabs hsub">${HSUB.map(([k, i, l]) => `<button class="${sub === k ? 'on' : ''}" data-hsub="${k}"><span>${i}</span>${l}</button>`).join('')}</div>
+    ${({family: familySub, meds: medsSub, readings: readingsSub, vaccines: vaccinesSub}[sub])()}`;
+}
+
+// 🔔 phone notifications for this account (Web Push through sw.js)
+const b64ToBytes = (s) => { const p = '='.repeat((4 - (s.length % 4)) % 4), b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
+async function enablePush() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    throw new Error(/iPhone|iPad/.test(navigator.userAgent) ? 'على الآيفون: افتح الرابط من Safari ← زر المشاركة ← «إضافة إلى الشاشة الرئيسية»، وافتح التطبيق من الأيقونة وفعّل التنبيهات' : 'المتصفح ده مش بيدعم التنبيهات — جرّب Chrome');
+  }
+  if (await Notification.requestPermission() !== 'granted') throw new Error('التنبيهات مقفولة — افتحها من إعدادات الموبايل للموقع ده');
+  const key = await rpc('cust_push_key');
+  if (!key) throw new Error('التنبيهات لسه مش جاهزة من الصيدلية — جرّب بعدين');
+  const reg = await navigator.serviceWorker.ready;
+  const sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64ToBytes(key)}));
+  const j = sub.toJSON();
+  await rpc('cust_push_subscribe', {p_token: S.token, p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth});
+}
+async function dropPush() {
+  try { const reg = await navigator.serviceWorker?.getRegistration(); const sub = reg && await reg.pushManager.getSubscription(); if (sub) await rpc('cust_push_unsubscribe', {p_endpoint: sub.endpoint}); } catch {}
+}
+
+function bindHealth() {
+  const val = (id) => ($(id) ? $(id).value : '');
+  document.querySelectorAll('[data-hsub]').forEach((b) => b.onclick = () => { S.hsub = b.dataset.hsub; S.hform = null; S.tab = 'health'; render(); });
+  document.querySelectorAll('[data-hnew]').forEach((b) => b.onclick = () => { S.hform = {t: b.dataset.hnew, member: +b.dataset.member || null}; render(); window.scrollTo(0, 0); });
+  document.querySelectorAll('[data-hcancel]').forEach((b) => b.onclick = () => { S.hform = null; render(); });
+  document.querySelectorAll('[data-none]').forEach((b) => b.onclick = () => { $(b.dataset.none).value = 'لا يوجد'; });
+  document.querySelectorAll('[data-medit]').forEach((b) => b.onclick = () => { S.hsub = 'family'; S.hform = {t: 'member', id: +b.dataset.medit}; render(); window.scrollTo(0, 0); });
+  document.querySelectorAll('[data-mdel]').forEach((b) => b.onclick = () => { if (confirm('حذف الفرد ده وكل بياناته (الأدوية والقياسات والتطعيمات)؟')) busy(b, () => hdo('member_delete', {id: +b.dataset.mdel}, 'اتحذف')); });
+  $('m-save')?.addEventListener('click', (e) => busy(e.target, () => hdo('member_save', {id: e.target.dataset.id || null, name: val('m-name'), relation: val('m-rel'), gender: val('m-gender'),
+    birth_date: val('m-bd') || null, age: val('m-bd') ? null : (en(val('m-age')) || null), conditions: val('m-cond'), medications: val('m-meds'), allergies: val('m-all')}, 'اتحفظ ✓')));
+  // reminders
+  document.querySelectorAll('[data-preset]').forEach((b) => b.onclick = () => { $('rm-times').innerHTML = b.dataset.preset.split(',').map((t) => `<input type="time" class="rm-t" value="${t}" style="margin-top:6px">`).join(''); });
+  $('rm-save')?.addEventListener('click', (e) => busy(e.target, () => hdo('reminder_save', {id: e.target.dataset.id || null, member_id: val('r-who') || null, medicine: val('rm-med'), dose: val('rm-dose'),
+    times: [...document.querySelectorAll('.rm-t')].map((i) => i.value).filter(Boolean), end_date: val('rm-end') || null}, 'اتحفظ ✓ — هنفكّرك في المواعيد ⏰')));
+  document.querySelectorAll('[data-redit]').forEach((b) => b.onclick = () => { S.hform = {t: 'rem', id: +b.dataset.redit}; render(); window.scrollTo(0, 0); });
+  document.querySelectorAll('[data-rpause]').forEach((b) => b.onclick = () => busy(b, () => hdo('reminder_pause', {id: +b.dataset.rpause})));
+  document.querySelectorAll('[data-rdel]').forEach((b) => b.onclick = () => { if (confirm('حذف التذكير؟')) busy(b, () => hdo('reminder_delete', {id: +b.dataset.rdel}, 'اتحذف')); });
+  document.querySelectorAll('[data-dose]').forEach((b) => b.onclick = () => busy(b, () => hdo('dose', {id: +b.dataset.dose, slot: b.dataset.slot, taken: b.dataset.taken === '1'}, b.dataset.taken === '1' ? 'برافو 💪' : '')));
+  // readings
+  document.querySelectorAll('[data-rkind]').forEach((b) => b.onclick = () => { S.rkind = b.dataset.rkind; render(); });
+  $('rd-who')?.addEventListener('change', (e) => { S.rwho = +e.target.value || null; render(); });
+  $('rd-save')?.addEventListener('click', (e) => busy(e.target, async () => {
+    const at = val('rd-at') ? new Date(val('rd-at')).toISOString() : null;
+    const r = {kind: S.rkind || 'bp', member_id: S.rwho || null, v1: en(val('rd-a')) || null, v2: en(val('rd-b')) || null, ctx: val('rd-ctx') || null, at};
+    await hdo('reading_add', r);
+    const f = flag(r); if (!S.party) toast(f && f[1] !== 'ok' ? f[0] : 'اتسجل ✓', f && f[1] === 'bad');
+  }));
+  document.querySelectorAll('[data-rddel]').forEach((b) => b.onclick = () => { if (confirm('حذف القياس؟')) busy(b, () => hdo('reading_delete', {id: +b.dataset.rddel})); });
+  // vaccines
+  document.querySelectorAll('[data-vdone]').forEach((b) => b.onclick = () => busy(b, () => hdo('vaccine_done', {id: +b.dataset.vdone, done_date: b.dataset.due < S.h.today ? b.dataset.due : S.h.today}, '✅ اتعلّم')));
+  document.querySelectorAll('[data-vundo]').forEach((b) => b.onclick = () => busy(b, () => hdo('vaccine_done', {id: +b.dataset.vundo, done_date: null})));
+  document.querySelectorAll('[data-vdel]').forEach((b) => b.onclick = () => { if (confirm('حذف التطعيم ده من الجدول؟')) busy(b, () => hdo('vaccine_delete', {id: +b.dataset.vdel})); });
+  $('v-save')?.addEventListener('click', (e) => busy(e.target, () => hdo('vaccine_save', {member_id: val('v-who'), name: val('v-name'), due_date: val('v-due')}, 'اتحفظ ✓')));
+  // push
+  $('push-on')?.addEventListener('click', (e) => busy(e.target, async () => { await enablePush(); await loadHealth(false); render(); toast('🔔 التنبيهات اتفعّلت ✓'); }));
+  $('push-later')?.addEventListener('click', () => { localStorage.setItem('ek_push_dismiss', '1'); render(); });
+}
+
 function render() {
   const app = $('app');
   if (!S.me) { app.innerHTML = authScreen(); bind(); return; }
-  const tabs = [['home', '🏠', 'الرئيسية'], ['order', '🛍️', 'اطلب'], ...(S.st ? [['stamps', '🎯', 'بطاقتي']] : []), ['orders', '📋', 'طلباتي'], ['file', '👤', 'ملفي']];
-  app.innerHTML = ({home: homeTab, order: orderTab, orders: ordersTab, file: fileTab, stamps: stampsTab}[S.tab] || homeTab)() +
+  const tabs = [['home', '🏠', 'الرئيسية'], ['order', '🛍️', 'اطلب'], ...(S.st ? [['stamps', '🎯', 'بطاقتي']] : []), ...(S.h ? [['health', '❤️', 'صحتي']] : []), ['orders', '📋', 'طلباتي'], ['file', '👤', 'ملفي']];
+  app.innerHTML = ({home: homeTab, order: orderTab, orders: ordersTab, file: fileTab, stamps: stampsTab, health: healthTab}[S.tab] || homeTab)() +
     `<nav class="nav">${tabs.map(([k, i, l]) => `<button class="${S.tab === k ? 'on' : ''}" data-go="${k}"><span>${i}</span>${l}</button>`).join('')}</nav>` + (S.notesOpen ? notesPanel() : '');
-  bind();
+  bind(); bindHealth();
   S.pop = -1;
+  if (S.party) { const m = S.party; S.party = null; S.celebrate = null; setTimeout(() => { confetti(); toast(m); }, 300); }
   if (S.celebrate) { const c = S.celebrate; S.celebrate = null; setTimeout(() => { confetti(); toast(c === 'card' ? '🎉 بطاقتك اكتملت — جايزتك جاهزة!' : '🌿 ختم جديد على بطاقتك!'); }, 300); }
 }
 
@@ -377,10 +639,12 @@ function bind() {
     await loadMe(); render(); toast('تم الحفظ ✓');
   }));
   $('pw-go')?.addEventListener('click', (e) => busy(e.target, async () => { await rpc('cust_change_password', {p_token: S.token, p_old: $('pw-old').value, p_new: $('pw-new').value}); $('pw-old').value = $('pw-new').value = ''; toast('تم تغيير كلمة المرور ✓'); }));
-  $('logout')?.addEventListener('click', async () => { try { await rpc('cust_logout', {p_token: S.token}); } catch {} localStorage.removeItem(TK); S.token = null; S.me = null; S.auth = 'login'; render(); });
+  $('logout')?.addEventListener('click', async () => { await dropPush(); try { await rpc('cust_logout', {p_token: S.token}); } catch {} localStorage.removeItem(TK); S.token = null; S.me = null; S.auth = 'login'; render(); });
   $('del-go')?.addEventListener('click', (e) => { if (!confirm('حذف حسابك نهائياً؟ لا يمكن التراجع.')) return; busy(e.target, async () => { await rpc('cust_delete_account', {p_token: S.token, p_password: $('del-pass').value}); localStorage.removeItem(TK); S.token = null; S.me = null; render(); toast('تم حذف حسابك'); }); });
 }
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+// a tapped phone notification opens its tab
+navigator.serviceWorker?.addEventListener('message', async (e) => { if (e.data?.type !== 'open' || !S.me) return; const t = new URL(e.data.url, location.href).searchParams.get('tab'); if (t) { S.tab = t; await loadMe(); render(); } });
 start();
 </script>
 </body>
