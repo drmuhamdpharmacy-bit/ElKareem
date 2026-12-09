@@ -6,7 +6,7 @@
 // ════════════════════════════════════════════════════════════════════
 const CUST = (() => {
   const S = {orders: {}, loading: {}, missing: false, found: undefined, coupon: null, timer: null, newCount: 0, zoom: null, img: {}, findPhone: '', couponCode: '', dirty: false,
-    rc: {}, rcMissing: false, rcPhone: '', rcFound: null, rimg: {}, reward: null, rewardCode: ''};
+    rc: {}, rcMissing: false, rcPhone: '', rcFound: null, rimg: {}, reward: null, rewardCode: '', health: null};
   const isStaffRole = () => state.user && ['owner', 'senior', 'employee'].includes(state.user.role);
   const KIND = {refill: '🛍️ علاج شهري', prescription: '📄 روشتة', consult: '💬 استشارة', other: '🛍️ طلب'};
   const STATUS = {new: ['جديد — لم يستلمه أحد', 'badge-red'], taken: ['قيد التنفيذ', 'badge-gold'], done: ['تم', 'badge-green'], cancelled: ['ملغي', 'badge-gray']};
@@ -82,6 +82,7 @@ const CUST = (() => {
         <div style="display:flex;flex-direction:column;gap:6px;align-items:stretch;min-width:150px">
           ${o.status === 'new' ? `<button class="btn btn-primary btn-sm" data-cust-take="${o.id}">🙋 أنا هتابعه</button>` : ''}
           ${o.status === 'taken' ? `<button class="btn btn-success btn-sm" data-cust-done="${o.id}">✅ تم</button>` : ''}
+          <button class="btn btn-ghost btn-sm" data-cust-health="${c.id}">🩺 الملف الصحي للعيلة</button>
           <a class="btn btn-ghost btn-sm" href="${wa}" target="_blank" rel="noopener">💬 واتساب</a>
           <a class="btn btn-ghost btn-sm" href="tel:${esc(c.phone || '')}">📞 اتصال</a>
           ${o.status === 'new' || o.status === 'taken' ? `<button class="btn btn-ghost btn-xs" style="color:var(--danger)" data-cust-cancel="${o.id}">إلغاء الطلب</button>` : ''}
@@ -99,6 +100,7 @@ const CUST = (() => {
           <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
             ${f.verified ? '' : `<button class="btn btn-success btn-sm" data-cust-verify="${f.id}">✅ تأكيد الحساب</button>`}
             ${canReset ? `<button class="btn btn-ghost btn-sm" data-cust-reset="${f.id}">🔑 كلمة مرور جديدة</button>` : ''}
+            <button class="btn btn-ghost btn-sm" data-cust-health="${f.id}">🩺 الملف الصحي للعيلة</button>
           </div>
           ${f.verified ? '' : '<p style="font-size:11px;color:var(--text3);margin-top:6px">قبل التأكيد: تأكد أن العميل الواقف أمامك هو صاحب الاسم والرقم (اسأله عن الاسم الكامل، أو اطلب البطاقة). بعد التأكيد يرى ملف المتابعة الخاص به.</p>'}
         </div>`;
@@ -116,15 +118,16 @@ const CUST = (() => {
   // ---------------------------------------------------------------- 🎯 stamp card receipts (supabase-cust-stamps.sql)
   const RST = {pending: ['⏳ مستنية المراجعة', 'badge-gold'], approved: ['✅ اتختمت', 'badge-green'], rejected: ['❌ مرفوضة', 'badge-red'], removed: ['➖ الختم اتشال', 'badge-gray']};
   function receiptRow(x) {
-    const c = x.customer || {}, st = RST[x.status] || [x.status, 'badge-gray'];
+    const c = x.customer || {}, st = RST[x.status] || [x.status, 'badge-gray'], bonus = /^BONUS-/.test(x.receipt_no);
     return `<div class="card-sm" style="margin-bottom:10px;${x.status === 'pending' ? 'border-color:var(--gold);box-shadow:0 0 0 2px rgba(234,179,8,.15)' : ''}">
       <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-start"><div style="flex:1;min-width:220px">
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><strong>${esc(c.name || '')}</strong><span class="badge ${st[1]}">${st[0]}</span><span class="badge badge-blue">🎯 ${c.stamps || 0}/5</span></div>
         <div style="font-size:12px;color:var(--text2);margin-top:3px"><span dir="ltr">${esc(c.phone || '')}</span> · ${ago(x.created_at)}${x.branch !== state.branch ? ' · ' + esc(branchName(x.branch)) : ''}</div>
-        <div style="font-size:14px;margin-top:6px">🧾 فاتورة <strong dir="ltr">${esc(x.receipt_no)}</strong> — <strong>${fmtNum(+x.amount, 2)} ج.م</strong> — ${new Date(x.receipt_date).toLocaleDateString('ar-EG', {weekday: 'short', day: 'numeric', month: 'short'})}</div>
+        ${bonus ? '<div style="font-size:14px;margin-top:6px">🎁 <strong>ختم هدية</strong> — من شارات الملف الصحي في التطبيق</div>'
+          : `<div style="font-size:14px;margin-top:6px">🧾 فاتورة <strong dir="ltr">${esc(x.receipt_no)}</strong> — <strong>${fmtNum(+x.amount, 2)} ج.م</strong> — ${new Date(x.receipt_date).toLocaleDateString('ar-EG', {weekday: 'short', day: 'numeric', month: 'short'})}</div>`}
         ${x.note ? `<div style="font-size:12px;color:var(--text2);margin-top:3px">${esc(x.note)}</div>` : ''}
         ${x.decided_by ? `<div style="font-size:11px;color:var(--text3);margin-top:3px">${x.status === 'removed' ? 'شالها: ' + esc(x.removed_by || '') : 'راجعها: ' + esc(x.decided_by)}</div>` : ''}
-        ${x.mine ? (S.rimg[x.id] ? `<img src="${safeImg(S.rimg[x.id])}" data-cust-rzoom="${x.id}" style="max-width:220px;max-height:160px;border-radius:8px;margin-top:8px;cursor:zoom-in;border:1px solid var(--border)" alt="فاتورة">`
+        ${x.mine && !bonus ? (S.rimg[x.id] ? `<img src="${safeImg(S.rimg[x.id])}" data-cust-rzoom="${x.id}" style="max-width:220px;max-height:160px;border-radius:8px;margin-top:8px;cursor:zoom-in;border:1px solid var(--border)" alt="فاتورة">`
           : `<div><button class="btn btn-ghost btn-sm" style="margin-top:8px" data-cust-rimg="${x.id}">📄 صورة الفاتورة</button></div>`) : ''}
       </div>
       ${x.mine ? `<div style="display:flex;flex-direction:column;gap:6px;min-width:150px">
@@ -148,6 +151,43 @@ const CUST = (() => {
       ${pend.length ? pend.map(receiptRow).join('') : '<p style="color:var(--text3);font-size:13px">مفيش فواتير مستنية المراجعة ✓</p>'}
       ${rest.length ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-weight:700;font-size:13px">آخر 14 يوم (${rest.length})</summary><div style="margin-top:8px">${rest.map(receiptRow).join('')}</div></details>` : ''}
     </div>`;
+  }
+
+  // ---------------------------------------------------------------- 🩺 the family health file (supabase-cust-health.sql) — every view is logged
+  const HK = {bp: ['🩸 ضغط', 'مم'], sugar: ['🍬 سكر', 'مجم/دسل'], weight: ['⚖️ وزن', 'كجم']}, HCTX = {fasting: 'صايم', after: 'بعد الأكل', random: 'عشوائي'};
+  function hFlag(r) {
+    const a = +r.v1, b = +r.v2;
+    if (r.kind === 'bp') return a >= 180 || b >= 120 ? ['عالي جداً', 'badge-red'] : a >= 140 || b >= 90 ? ['عالي', 'badge-gold'] : a < 90 || b < 60 ? ['واطي', 'badge-gold'] : null;
+    if (r.kind === 'sugar') return a < 70 ? ['واطي', 'badge-red'] : a >= 300 ? ['عالي جداً', 'badge-red'] : (r.ctx === 'fasting' && a >= 126) || (r.ctx === 'after' && a >= 180) || a >= 200 ? ['عالي', 'badge-gold'] : null;
+    return null;
+  }
+  function healthOverlay() {
+    const h = S.health;
+    if (!h) return '';
+    if (h.loading) return `<div id="cust-health-bg" style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:600;display:flex;align-items:center;justify-content:center"><div class="card">⏳</div></div>`;
+    const me = h.self || {}, ppl = [{id: null, name: me.name + ' (صاحب الحساب)', relation: '', age: me.age, gender: me.gender, conditions: me.conditions, medications: me.medications, allergies: me.allergies}, ...(h.members || [])];
+    const who = (id) => (ppl.find((p) => p.id === (id || null)) || {}).name || '';
+    const person = (p) => {
+      const rem = (h.reminders || []).filter((r) => (r.member_id || null) === p.id && !r.over), rd = (h.readings || []).filter((r) => (r.member_id || null) === p.id);
+      const last = {}; rd.forEach((r) => { (last[r.kind] = last[r.kind] || []).push(r); });
+      const vac = (h.vaccines || []).filter((v) => v.member_id === p.id), late = vac.filter((v) => v.late);
+      return `<div class="card-sm" style="margin-bottom:10px">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><strong>${esc(p.name)}</strong>${p.relation ? `<span class="badge badge-blue">${esc(p.relation)}</span>` : ''}
+          <span style="font-size:12px;color:var(--text2)">${[p.months != null && p.months < 24 ? p.months + ' شهر' : p.age != null ? p.age + ' سنة' : '', p.gender || ''].filter(Boolean).join(' · ')}</span></div>
+        ${p.allergies ? (/^\s*(لا يوجد|لا|مفيش)\s*$/.test(p.allergies) ? '<div style="font-size:13px;margin-top:4px"><strong>الحساسية:</strong> لا يوجد</div>' : `<div style="font-size:13px;color:var(--danger);font-weight:800;margin-top:4px">⚠️ حساسية: ${esc(p.allergies)}</div>`) : ''}
+        ${p.conditions ? `<div style="font-size:13px;margin-top:3px"><strong>الحالات:</strong> ${esc(p.conditions)}</div>` : ''}
+        ${p.medications ? `<div style="font-size:13px;margin-top:2px"><strong>الأدوية (كتبها العميل):</strong> ${esc(p.medications)}</div>` : ''}
+        ${rem.length ? `<div style="font-size:13px;margin-top:4px"><strong>⏰ تذكيرات الأدوية:</strong> ${rem.map((r) => `${esc(r.medicine)}${r.dose ? ' (' + esc(r.dose) + ')' : ''} — ${r.times.length === 1 ? 'مرة' : r.times.length === 2 ? 'مرتين' : r.times.length + ' مرات'} يومياً`).join(' · ')}</div>` : ''}
+        ${Object.keys(last).map((k) => `<div style="font-size:13px;margin-top:4px"><strong>${HK[k][0]}:</strong> ${last[k].slice(0, 6).map((r) => { const f = hFlag(r); return `<span style="white-space:nowrap" dir="ltr">${r.kind === 'bp' ? +r.v1 + '/' + +r.v2 : +r.v1}</span>${r.ctx ? ' ' + HCTX[r.ctx] : ''} <span style="font-size:11px;color:var(--text3)">${new Date(r.at).toLocaleDateString('ar-EG', {day: 'numeric', month: 'short'})}</span>${f ? ` <span class="badge ${f[1]}">${f[0]}</span>` : ''}`; }).join(' · ')}</div>`).join('')}
+        ${vac.length ? `<div style="font-size:13px;margin-top:4px"><strong>💉 التطعيمات:</strong> ${vac.filter((v) => v.done_date).length} من ${vac.length} اتعملت${late.length ? ` · <span style="color:var(--danger);font-weight:700">متأخر: ${late.map((v) => esc(v.name)).join('، ')}</span>` : ''}${(() => { const n = vac.find((v) => !v.done_date && !v.late); return n ? ` · الجاي: ${esc(n.name)} ${new Date(n.due_date).toLocaleDateString('ar-EG', {day: 'numeric', month: 'short'})}` : ''; })()}</div>` : ''}
+      </div>`;
+    };
+    const badges = (h.badges || []).filter((b) => b.earned).map((b) => b.icon + ' ' + b.title).join(' · ');
+    return `<div id="cust-health-bg" style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:600;display:flex;align-items:flex-start;justify-content:center;padding:30px 10px;overflow:auto">
+      <div class="card" style="max-width:720px;width:100%"><div class="section-header"><h3>🩺 الملف الصحي — عيلة ${esc(me.name || '')}</h3><button class="btn btn-ghost btn-sm" id="cust-health-x">✕</button></div>
+      <div style="font-size:12px;color:var(--text2);margin-bottom:10px"><span dir="ltr">${esc(me.phone || '')}</span>${me.verified ? ' · ✅ حساب مؤكَّد' : ' · لم يُؤكَّد بعد'}${badges ? ' · ' + badges : ''} · ما كتبه العميل بنفسه — راجعه معه قبل الصرف.</div>
+      ${ppl.map(person).join('')}
+      <p style="font-size:11px;color:var(--text3)">🔒 بيانات صحية حساسة: استخدمها لخدمة العميل فقط — فتحك للملف بيتسجل.</p></div></div>`;
   }
 
   function hoursBox(b) {
@@ -193,6 +233,7 @@ const CUST = (() => {
       <div class="section-header"><h3>🛍️ طلبات العملاء — ${esc(branchName(state.branch))}</h3><button class="btn btn-ghost btn-sm" id="cust-refresh">🔄 تحديث</button></div>
       ${list}
       ${S.rzoom && S.rimg[S.rzoom] ? `<div id="cust-zoom" data-r="1" style="position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:600;display:flex;align-items:center;justify-content:center;cursor:zoom-out"><img src="${safeImg(S.rimg[S.rzoom])}" style="max-width:95vw;max-height:92vh;border-radius:8px"></div>` : ''}
+      ${healthOverlay()}
       ${z ? `<div id="cust-zoom" style="position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:600;display:flex;align-items:center;justify-content:center;cursor:zoom-out"><img src="${safeImg(S.img[z.id])}" style="max-width:95vw;max-height:92vh;border-radius:8px"></div>` : ''}`;
   }
 
@@ -219,6 +260,15 @@ const CUST = (() => {
       S.img[b.dataset.custImg] = data; render();
     });
     $('cust-zoom')?.addEventListener('click', () => { S.zoom = null; S.rzoom = null; render(); });
+    document.querySelectorAll('[data-cust-health]').forEach((b) => b.onclick = async () => {
+      S.health = {loading: true}; render();
+      const {data, error} = await sb.rpc('staff_cust_health', {p_account: +b.dataset.custHealth});
+      if (error) { S.health = null; render(); showToast(/does not exist|schema cache/i.test(error.message) ? 'شغّل ملف supabase-cust-health.sql في Supabase أولاً' : errText(error), 'error'); return; }
+      S.health = data; render();
+    });
+    const closeH = () => { S.health = null; render(); };
+    $('cust-health-x')?.addEventListener('click', closeH);
+    $('cust-health-bg')?.addEventListener('click', (e) => { if (e.target.id === 'cust-health-bg') closeH(); });
     // 🎯 receipts
     const reloadRc = async () => { await load(state.branch, true); if (S.rcFound) { const {data} = await sb.rpc('staff_cust_receipts', {p_branch: state.branch, p_phone: S.rcPhone}); S.rcFound = data || []; render(); } };
     document.querySelectorAll('[data-cust-rzoom]').forEach((im) => im.onclick = () => { S.rzoom = +im.dataset.custRzoom; render(); });

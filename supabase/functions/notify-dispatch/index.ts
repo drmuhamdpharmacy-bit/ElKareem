@@ -1,7 +1,8 @@
 // صيدليات الكريم — notify-dispatch
 // Sends the waiting notifications (table «notifications») to:
 //   • the phones that allowed them (Web Push), and
-//   • Telegram, for everyone who linked it (free) — when the secret TELEGRAM_BOT_TOKEN is set.
+//   • Telegram, for everyone who linked it (free) — when the secret TELEGRAM_BOT_TOKEN is set, and
+//   • customers of the customer app (table «cust_notes», phones in «cust_push_subs»), once supabase-cust-health.sql is installed.
 // The database timer (notif_tick, every minute) calls it with a secret header; nobody else can.
 // The first call creates the VAPID keys and keeps them in «notif_private» — no key to copy anywhere.
 import webpush from "npm:web-push@3.6.7";
@@ -61,6 +62,34 @@ async function telegramLinks() {
   await setPrivate("tg_offset", String(offset));
 }
 
+// customers (customer.html): medicine times, vaccines, stamps … from cust_notes to the phones they allowed.
+// Skipped quietly until supabase-cust-health.sql is installed.
+async function customerNotes() {
+  const since = new Date(Date.now() - 2 * 3600 * 1000).toISOString();
+  const { data: notes, error } = await sb.from("cust_notes").select("id,account_id,title,body,tab")
+    .is("push_sent_at", null).lte("send_after", new Date().toISOString()).gte("send_after", since).order("id").limit(300);
+  if (error || !notes?.length) return 0;
+  const accounts = [...new Set(notes.map((n) => n.account_id))];
+  const { data: subs } = await sb.from("cust_push_subs").select("id,account_id,endpoint,p256dh,auth").in("account_id", accounts);
+  let sent = 0;
+  const dead = new Set<number>();
+  for (const n of notes) {
+    const payload = JSON.stringify({ title: n.title, body: n.body || "", url: `customer.html${n.tab ? "?tab=" + encodeURIComponent(n.tab) : ""}`, tag: `cust-${n.id}` });
+    await Promise.all((subs || []).filter((s) => s.account_id === n.account_id && !dead.has(s.id)).map(async (s) => {
+      try {
+        await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: 6 * 3600, urgency: "high" });
+        sent++;
+      } catch (e) {
+        const code = (e as { statusCode?: number }).statusCode;
+        if (code === 404 || code === 410) dead.add(s.id);
+      }
+    }));
+  }
+  await sb.from("cust_notes").update({ push_sent_at: new Date().toISOString() }).in("id", notes.map((n) => n.id));
+  if (dead.size) await sb.from("cust_push_subs").delete().in("id", [...dead]);
+  return sent;
+}
+
 Deno.serve(async (req) => {
   const secret = await getPrivate("cron_secret");
   if (!secret || req.headers.get("x-cron-secret") !== secret) return json({ error: "forbidden" }, 403);
@@ -80,7 +109,8 @@ Deno.serve(async (req) => {
     .is("push_sent_at", null).lte("send_after", new Date().toISOString())
     .order("id").limit(300);
   if (error) return json({ error: error.message }, 500);
-  if (!rows?.length) return json({ sent: 0, waiting: 0 });
+  const customers = await customerNotes();
+  if (!rows?.length) return json({ sent: 0, waiting: 0, customers });
 
   const users = [...new Set(rows.map((r) => r.user_id))];
   const { data: subs } = await sb.from("push_subscriptions").select("id,user_id,endpoint,p256dh,auth").in("user_id", users);
@@ -118,5 +148,5 @@ Deno.serve(async (req) => {
   await sb.from("notifications").update({ push_sent_at: now }).in("id", rows.map((r) => r.id));
   if (tgDone.length) await sb.from("notifications").update({ tg_sent_at: now }).in("id", tgDone);
   if (dead.size) await sb.from("push_subscriptions").delete().in("id", [...dead]);
-  return json({ sent, telegram, notifications: rows.length, removed: dead.size });
+  return json({ sent, telegram, notifications: rows.length, removed: dead.size, customers });
 });
