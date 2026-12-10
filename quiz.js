@@ -205,10 +205,10 @@ const QUIZ = (() => {
     const dayName = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'][d.getUTCDay()];
     let chips = '', bar = '';
     if (me) {
-      const L = lvl(me.earned), rank = (h.month || []).findIndex((r) => r.emp === me.emp) + 1;
+      const L = lvl(me.earned), rank = me.owner ? 0 : (h.month || []).findIndex((r) => r.emp === me.emp) + 1;
       chips = `<div class="qz-chips"><span class="qz-chip">🪙 ${fmtNum(me.balance)} نقطة</span>
         <span class="qz-chip">${me.streak ? `<span class="qz-flame">🔥</span> سلسلة ${days(me.streak)}` : '🔥 ابدأ سلسلتك النهارده'}</span>
-        <span class="qz-chip">${L.cur[1]} ${L.cur[2]}</span>${rank ? `<span class="qz-chip">${rank <= 3 ? ['🥇', '🥈', '🥉'][rank - 1] : '🏁'} المركز ${rank} هذا الشهر</span>` : ''}</div>`;
+        <span class="qz-chip">${L.cur[1]} ${L.cur[2]}</span>${me.owner ? '<span class="qz-chip">👑 بتلعب للمتعة — خارج المنافسة</span>' : ''}${rank ? `<span class="qz-chip">${rank <= 3 ? ['🥇', '🥈', '🥉'][rank - 1] : '🏁'} المركز ${rank} هذا الشهر</span>` : ''}</div>`;
       bar = L.next ? `<div style="font-size:12px;margin-top:10px;opacity:.9">${fmtNum(L.next[0] - me.earned)} نقطة لحد «${L.next[1]} ${L.next[2]}»</div>
         <div class="qz-lvl"><div style="width:${Math.min(100, Math.round(((me.earned - L.cur[0]) / (L.next[0] - L.cur[0])) * 100))}%"></div></div>` : `<div style="font-size:13px;margin-top:10px">👑 وصلت لأعلى مستوى — أسطورة!</div>`;
     }
@@ -249,7 +249,9 @@ const QUIZ = (() => {
       ? `<div class="qz-slot ${rv.correct ? 'ok' : 'bad'}"><b>🔁 سؤال المراجعة</b><div style="font-size:20px;font-weight:900;margin-top:8px">${rv.correct ? '+5 ⭐ اتعلمتها خلاص 😎' : 'هتتعلمها المرة الجاية 📚'}</div></div>`
       : `<div class="qz-slot" style="text-align:center;background:linear-gradient(135deg,#ecfeff,#f0fdf4)"><b>🔁 سؤال مراجعة</b><div style="font-size:13px;color:var(--text2);margin:4px 0">سؤال غلطت فيه قبل كده — فرصة تعوضه (+5)</div>
           <button class="qz-start" data-qz-review="1" style="background:linear-gradient(135deg,#0ea5e9,#16a34a);color:#fff;font-size:17px;padding:10px 22px">${rv.state === 'open' ? '⏳ كمّل' : '🔁 جرّب تاني'}</button></div>`) : '';
-    return `<div class="qz-slots">${cards}${rev}</div>`;
+    const own = h.me && h.me.owner ? `<div style="text-align:center;color:var(--text2);font-size:13px;margin:-4px 0 14px">جاوب النهارده <b>${h.answered_today}</b> من <b>${h.players}</b> موظف
+      <button class="btn btn-ghost btn-sm" style="margin-inline-start:8px" data-page-go="quiz_bank">🗂️ بنك الأسئلة</button></div>` : '';
+    return `<div class="qz-slots">${cards}${rev}</div>${own}`;
   }
   function playHTML() {
     const p = S.play; if (!p) return '';
@@ -287,21 +289,26 @@ const QUIZ = (() => {
     const rest = list.map((r, i) => `<div class="qz-row${r.emp === me ? ' me' : ''}"><b style="width:26px;text-align:center">${i < 3 && r.pts > 0 ? ['🥇', '🥈', '🥉'][i] : i + 1}</b>
       <div style="flex:1"><div style="font-weight:800">${esc(r.name)}${r.emp === me ? ' (أنت)' : ''}</div><div style="font-size:12px;color:var(--text3)">${esc(r.branch_name || '')} · ${esc(r.title)} · ✅ ${r.right}/${r.answered}</div></div>
       <b style="color:#7c3aed">${fmtNum(r.pts)}</b></div>`).join('');
+    const owners = (S.board === 'week' ? h.owners_week : h.owners_month) || [];
+    const own = owners.length ? `<div style="font-size:12px;color:var(--text3);margin:12px 0 6px;font-weight:800">👑 الملاك — بيلعبوا للمتعة (خارج الترتيب والجوايز)</div>` + owners.map((r) => `<div class="qz-row${r.emp === me ? ' me' : ''}" style="opacity:.9"><b style="width:26px;text-align:center">👑</b>
+      <div style="flex:1"><div style="font-weight:800">${esc(r.name)}${r.emp === me ? ' (أنت)' : ''}</div><div style="font-size:12px;color:var(--text3)">${esc(r.title)} · ✅ ${r.right}/${r.answered}</div></div>
+      <b style="color:#a16207">${fmtNum(r.pts)}</b></div>`).join('') : '';
     return `<div class="card" style="margin-bottom:16px"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><h3 style="margin:0">🏆 لوحة الأبطال</h3>
       <div class="qz-tabs"><button data-qz-board="week" class="${S.board === 'week' ? 'on' : ''}">الأسبوع</button><button data-qz-board="month" class="${S.board === 'month' ? 'on' : ''}">الشهر</button></div></div>
       ${S.board === 'month' ? `<div style="font-size:12px;color:var(--text3);margin-top:6px">شهر ${monthLabel(h.month_key)} — الأول ياخد 🟡 الكرة الذهبية، و 80% صح أو أكتر (10 إجابات على الأقل) ياخد 🔵 الكرة الزرقاء</div>` : '<div style="font-size:12px;color:var(--text3);margin-top:6px">الأسبوع بيبدأ يوم السبت — الفرعين مع بعض 🤝</div>'}
-      ${pod}<div style="max-height:420px;overflow:auto">${rest}</div></div>`;
+      ${pod}<div style="max-height:420px;overflow:auto">${rest}${own}</div></div>`;
   }
   function shopHTML(h) {
     const bal = h.me ? h.me.balance : 0;
     const items = (h.shop || []).map((it) => `<div class="qz-item"><div class="ic">${esc(it.icon)}</div><div style="font-weight:800;min-height:44px">${esc(it.name)}</div>
       <div class="cost">🪙 ${fmtNum(it.cost)}</div><div class="qz-prog"><div style="width:${Math.min(100, Math.round((bal / it.cost) * 100))}%"></div></div>
-      ${h.player ? (bal >= it.cost ? `<button class="btn btn-primary btn-sm" data-qz-buy="${it.id}" style="width:100%">اشتري 🛒</button>` : `<div style="font-size:12px;color:var(--text3)">باقي ${fmtNum(it.cost - bal)} نقطة</div>`) : ''}</div>`).join('');
+      ${h.player && !h.me.owner ? (bal >= it.cost ? `<button class="btn btn-primary btn-sm" data-qz-buy="${it.id}" style="width:100%">اشتري 🛒</button>` : `<div style="font-size:12px;color:var(--text3)">باقي ${fmtNum(it.cost - bal)} نقطة</div>`) : ''}</div>`).join('');
     const st = {pending: ['⏳ بانتظار الموافقة', 'badge-gold'], approved: ['✅ تمت الموافقة', 'badge-green'], rejected: ['❌ مرفوض', 'badge-red'], cancelled: ['↩️ ملغي', 'badge-gray']};
     const reqs = (h.my_requests || []).map((r) => `<div class="qz-row"><span style="font-size:22px">${esc(r.icon || '🎁')}</span><div style="flex:1"><b>${esc(r.item_name)}</b>
       <div style="font-size:12px;color:var(--text3)">${fmtNum(r.cost)} نقطة${r.note ? ' — ' + esc(r.note) : ''}</div></div><span class="badge ${st[r.status][1]}">${st[r.status][0]}</span>
       ${r.status === 'pending' ? `<button class="btn btn-ghost btn-sm" data-qz-cancel="${r.id}">إلغاء</button>` : ''}</div>`).join('');
     return `<div class="card" style="margin-bottom:16px"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">🛒 متجر النقاط</h3>${h.me ? `<b style="font-size:18px">🪙 ${fmtNum(bal)}</b>` : ''}</div>
+      ${h.me && h.me.owner ? '<div style="font-size:12px;color:#a16207;margin:4px 0 0">👑 المتجر للموظفين بس — نقاطك للمتعة والتحدي</div>' : ''}
       <div style="font-size:12px;color:var(--text3);margin:4px 0 12px">النقاط بتتخصم لما تطلب، ولو المالك رفض بترجعلك كاملة</div>
       <div class="qz-shop">${items || '<div style="color:var(--text3)">المتجر فاضي حالياً</div>'}</div>
       ${reqs ? `<h4 style="margin:16px 0 8px">طلباتي</h4>${reqs}` : ''}</div>`;
@@ -317,7 +324,7 @@ const QUIZ = (() => {
       🔥 كل 7 أيام متتالية = <b>+20</b> (أيام الإجازة مش بتكسر السلسلة) · ⚡ الخميس = 3 أسئلة بنقاط مضاعفة<br>
       🔁 الغلط بيرجعلك بعد أسبوع مراجعة (+5) · 💡 اقترح سؤال ولو اتقبل = <b>+30</b></div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px">${levels}</div>
-      ${h.player ? '<button class="btn btn-ghost" id="qz-suggest" style="margin-top:14px">💡 اقترح سؤال (+30 لو اتقبل)</button>' : ''}</div>`;
+      ${h.player && !h.me.owner ? '<button class="btn btn-ghost" id="qz-suggest" style="margin-top:14px">💡 اقترح سؤال (+30 لو اتقبل)</button>' : ''}</div>`;
   }
   function page() {
     css();

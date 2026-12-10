@@ -120,6 +120,11 @@ create or replace function public._quiz_ready() returns boolean language sql sta
 $$ select (now() at time zone 'Africa/Cairo')::time >= time '11:00' $$;
 create or replace function public._quiz_is_player(p public.profiles) returns boolean language sql immutable as
 $$ select p.emp_id is not null and p.role in ('employee', 'senior') $$;
+-- owners play too (for fun): their own player id «owner:<uid>», outside the competition (no podium, prizes or shop)
+create or replace function public._quiz_can_play(p public.profiles) returns boolean language sql immutable as
+$$ select public._quiz_is_player(p) or p.role = 'owner' $$;
+create or replace function public._quiz_pid(p public.profiles) returns text language sql immutable as
+$$ select case when p.role = 'owner' then 'owner:' || p.id::text else p.emp_id end $$;
 -- the pay month (26th → 25th) a day belongs to
 create or replace function public._quiz_month(d date, out m_from date, out m_to date, out m_key text) language sql immutable as $$
   select f, (f + interval '1 month' - interval '1 day')::date,
@@ -168,7 +173,7 @@ begin
     if exists (select 1 from public.quiz_answers where emp_id = p_emp and day = x and kind = 'daily' and answered_at is not null) then s := s + 1;
     elsif x = d then null;                                                   -- today: not answered yet
     elsif exists (select 1 from public.quiz_days where day = x)
-      and exists (select 1 from public.checkins c where c.emp_id = p_emp and (c.at at time zone 'Africa/Cairo')::date = x) then exit;
+      and (p_emp like 'owner:%' or exists (select 1 from public.checkins c where c.emp_id = p_emp and (c.at at time zone 'Africa/Cairo')::date = x)) then exit;
     end if;
   end loop;
   return s;
@@ -190,6 +195,17 @@ create or replace function public._quiz_board(p_from date, p_to date) returns js
          order by coalesce(pts.pts, 0) desc, coalesce(ans.right_n, 0) desc, pl.name), '[]'::jsonb)
     from pl left join pts on pts.emp_id = pl.emp_id left join ans on ans.emp_id = pl.emp_id $$;
 
+-- owners who played between two days (shown apart, outside the competition)
+create or replace function public._quiz_owner_board(p_from date, p_to date) returns jsonb language sql stable security definer set search_path to 'public' as $$
+  select coalesce(jsonb_agg(x order by (x ->> 'pts')::int desc, x ->> 'name'), '[]'::jsonb) from (
+    select jsonb_build_object('emp', 'owner:' || p.id, 'name', p.name, 'owner', true, 'branch_name', '👑 مالك',
+             'pts', coalesce((select sum(l.points) from public.quiz_ledger l where l.emp_id = 'owner:' || p.id and l.kind in ('answer', 'streak', 'bonus')
+                                and (l.at at time zone 'Africa/Cairo')::date between p_from and p_to), 0)::int,
+             'answered', count(a.id) filter (where a.answered_at is not null)::int, 'right', count(a.id) filter (where a.correct)::int,
+             'title', public._quiz_title(public._quiz_earned('owner:' || p.id))) x
+      from public.profiles p join public.quiz_answers a on a.emp_id = 'owner:' || p.id and a.day between p_from and p_to
+     where p.role = 'owner' group by p.id, p.name) t $$;
+
 -- the question as the player sees it: choices shuffled for this person, no answer
 create or replace function public._quiz_public(p_q public.quiz_questions, p_emp text, p_day date, p_slot int) returns jsonb language sql stable as $$
   select jsonb_build_object('id', p_q.id, 'cat', p_q.cat, 'level', p_q.level, 'q', p_q.q,
@@ -209,16 +225,16 @@ begin
   perform public._notify_user(p.id, p.emp_id, p.branch, 'quiz',
             case when thu then '⚡ تحدي الخميس — 3 أسئلة بنقاط مضاعفة!' else '🧠 سؤال اليوم جاهز!' end,
             msgs[1 + (extract(doy from d)::int % array_length(msgs, 1))], '?p=quiz', 'quiz:' || d)
-     from public.profiles p where p.emp_id is not null and p.role in ('employee', 'senior');
+     from public.profiles p where (p.emp_id is not null and p.role in ('employee', 'senior')) or p.role = 'owner';
 end $$;
 
 -- ───────────────────────────────────────────── player RPCs
 create or replace function public.quiz_home() returns jsonb language plpgsql security definer set search_path to 'public' as $$
 declare me public.profiles := public._quiz_me(); d date := public._quiz_today(); ready boolean := public._quiz_ready();
-        mon record; wk date; slots jsonb; rev jsonb := null; v_q public.quiz_questions; a public.quiz_answers; player boolean;
+        mon record; wk date; slots jsonb; rev jsonb := null; v_q public.quiz_questions; a public.quiz_answers; player boolean; v_pid text := public._quiz_pid(me);
 begin
   if me.id is null then raise exception 'not_allowed'; end if;
-  player := public._quiz_is_player(me);
+  player := public._quiz_can_play(me);
   if ready then perform public._quiz_pick(d); end if;
   select * into mon from public._quiz_month(d); wk := public._quiz_week(d);
   select coalesce(jsonb_agg(jsonb_build_object('slot', qd.slot,
@@ -228,26 +244,27 @@ begin
          order by qd.slot), '[]'::jsonb)
     into slots
     from public.quiz_days qd left join public.quiz_questions q on q.id = qd.question_id
-    left join public.quiz_answers an on an.emp_id = me.emp_id and an.day = d and an.slot = qd.slot and an.kind = 'daily'
+    left join public.quiz_answers an on an.emp_id = v_pid and an.day = d and an.slot = qd.slot and an.kind = 'daily'
    where qd.day = d and ready;
   if player and ready then
-    select * into a from public.quiz_answers where emp_id = me.emp_id and day = d and kind = 'review';
+    select * into a from public.quiz_answers where emp_id = v_pid and day = d and kind = 'review';
     if a.id is not null then
       rev := jsonb_build_object('state', case when a.answered_at is not null then 'done' else 'open' end, 'correct', a.correct, 'points', a.points);
-    elsif exists (select 1 from public.quiz_answers w where w.emp_id = me.emp_id and w.kind = 'daily' and w.correct is false and w.day <= d - 7
-                     and not exists (select 1 from public.quiz_answers r where r.emp_id = me.emp_id and r.kind = 'review' and r.question_id = w.question_id)) then
+    elsif exists (select 1 from public.quiz_answers w where w.emp_id = v_pid and w.kind = 'daily' and w.correct is false and w.day <= d - 7
+                     and not exists (select 1 from public.quiz_answers r where r.emp_id = v_pid and r.kind = 'review' and r.question_id = w.question_id)) then
       rev := jsonb_build_object('state', 'new');
     end if;
   end if;
   return jsonb_build_object(
     'day', d, 'ready', ready, 'thursday', extract(dow from d) = 4, 'player', player, 'slots', slots, 'review', rev,
     'has_questions', exists (select 1 from public.quiz_questions where status = 'active'),
-    'me', case when player then jsonb_build_object('emp', me.emp_id, 'name', me.name, 'balance', public._quiz_balance(me.emp_id),
-            'earned', public._quiz_earned(me.emp_id), 'title', public._quiz_title(public._quiz_earned(me.emp_id)),
-            'streak', public._quiz_streak(me.emp_id, d)) end,
+    'me', case when player then jsonb_build_object('emp', v_pid, 'name', me.name, 'owner', me.role = 'owner', 'balance', public._quiz_balance(v_pid),
+            'earned', public._quiz_earned(v_pid), 'title', public._quiz_title(public._quiz_earned(v_pid)),
+            'streak', public._quiz_streak(v_pid, d)) end,
     'week', public._quiz_board(wk, wk + 6), 'month', public._quiz_board(mon.m_from, mon.m_to),
+    'owners_week', public._quiz_owner_board(wk, wk + 6), 'owners_month', public._quiz_owner_board(mon.m_from, mon.m_to),
     'month_key', mon.m_key, 'month_from', mon.m_from, 'month_to', mon.m_to,
-    'answered_today', (select count(distinct emp_id) from public.quiz_answers where day = d and kind = 'daily' and answered_at is not null),
+    'answered_today', (select count(distinct emp_id) from public.quiz_answers where day = d and kind = 'daily' and answered_at is not null and emp_id not like 'owner:%'),
     'players', (select count(*) from public.profiles where emp_id is not null and role in ('employee', 'senior')),
     'shop', (select coalesce(jsonb_agg(to_jsonb(i) order by i.sort, i.cost), '[]'::jsonb) from public.quiz_shop_items i where i.active),
     'my_requests', (select coalesce(jsonb_agg(to_jsonb(r) order by r.id desc), '[]'::jsonb) from (select * from public.quiz_shop_requests where emp_id = me.emp_id order by id desc limit 10) r),
@@ -256,42 +273,42 @@ end $$;
 
 -- open a question (the 30 seconds start now, once)
 create or replace function public.quiz_open(p_slot int, p_kind text default 'daily') returns jsonb language plpgsql security definer set search_path to 'public' as $$
-declare me public.profiles := public._quiz_me(); d date := public._quiz_today(); v_qid bigint; v_q public.quiz_questions; a public.quiz_answers;
+declare me public.profiles := public._quiz_me(); v_pid text := public._quiz_pid(me); d date := public._quiz_today(); v_qid bigint; v_q public.quiz_questions; a public.quiz_answers;
 begin
-  if not public._quiz_is_player(me) then raise exception 'not_allowed'; end if;
+  if not public._quiz_can_play(me) then raise exception 'not_allowed'; end if;
   if not public._quiz_ready() then raise exception 'quiz_not_yet'; end if;
   perform public._quiz_pick(d);
   if p_kind = 'review' then
-    select * into a from public.quiz_answers where emp_id = me.emp_id and day = d and kind = 'review';
+    select * into a from public.quiz_answers where emp_id = v_pid and day = d and kind = 'review';
     if a.id is null then
       select w.question_id into v_qid from public.quiz_answers w
-       where w.emp_id = me.emp_id and w.kind = 'daily' and w.correct is false and w.day <= d - 7 and w.question_id is not null
-         and not exists (select 1 from public.quiz_answers r where r.emp_id = me.emp_id and r.kind = 'review' and r.question_id = w.question_id)
+       where w.emp_id = v_pid and w.kind = 'daily' and w.correct is false and w.day <= d - 7 and w.question_id is not null
+         and not exists (select 1 from public.quiz_answers r where r.emp_id = v_pid and r.kind = 'review' and r.question_id = w.question_id)
        order by w.day limit 1;
       if v_qid is null then raise exception 'quiz_none'; end if;
-      insert into public.quiz_answers (day, slot, kind, emp_id, emp_name, branch, question_id) values (d, 0, 'review', me.emp_id, me.name, me.branch, v_qid)
+      insert into public.quiz_answers (day, slot, kind, emp_id, emp_name, branch, question_id) values (d, 0, 'review', v_pid, me.name, me.branch, v_qid)
       on conflict do nothing;
-      select * into a from public.quiz_answers where emp_id = me.emp_id and day = d and kind = 'review';
+      select * into a from public.quiz_answers where emp_id = v_pid and day = d and kind = 'review';
     end if;
   else
     select question_id into v_qid from public.quiz_days where day = d and slot = p_slot;
     if v_qid is null then raise exception 'quiz_none'; end if;
-    insert into public.quiz_answers (day, slot, kind, emp_id, emp_name, branch, question_id) values (d, p_slot, 'daily', me.emp_id, me.name, me.branch, v_qid)
+    insert into public.quiz_answers (day, slot, kind, emp_id, emp_name, branch, question_id) values (d, p_slot, 'daily', v_pid, me.name, me.branch, v_qid)
     on conflict do nothing;
-    select * into a from public.quiz_answers where emp_id = me.emp_id and day = d and slot = p_slot and kind = 'daily';
+    select * into a from public.quiz_answers where emp_id = v_pid and day = d and slot = p_slot and kind = 'daily';
   end if;
   if a.answered_at is not null then raise exception 'quiz_done'; end if;
   select * into v_q from public.quiz_questions where id = a.question_id;
-  return public._quiz_public(v_q, me.emp_id, d, a.slot) || jsonb_build_object('slot', a.slot, 'kind', a.kind,
+  return public._quiz_public(v_q, v_pid, d, a.slot) || jsonb_build_object('slot', a.slot, 'kind', a.kind,
     'secs_left', greatest(0, 30 - extract(epoch from now() - a.opened_at)), 'double', p_kind = 'daily' and extract(dow from d) = 4);
 end $$;
 
 create or replace function public.quiz_answer(p_slot int, p_kind text, p_choice int) returns jsonb language plpgsql security definer set search_path to 'public' as $$
-declare me public.profiles := public._quiz_me(); d date := public._quiz_today(); a public.quiz_answers; v_q public.quiz_questions;
+declare me public.profiles := public._quiz_me(); v_pid text := public._quiz_pid(me); d date := public._quiz_today(); a public.quiz_answers; v_q public.quiz_questions;
         v_secs numeric; ok boolean; pts int := 0; bonus int := 0; timeout boolean; dbl boolean; st int := 0; st_bonus int := 0;
 begin
-  if not public._quiz_is_player(me) then raise exception 'not_allowed'; end if;
-  select * into a from public.quiz_answers where emp_id = me.emp_id and day = d and slot = p_slot and kind = coalesce(p_kind, 'daily') for update;
+  if not public._quiz_can_play(me) then raise exception 'not_allowed'; end if;
+  select * into a from public.quiz_answers where emp_id = v_pid and day = d and slot = p_slot and kind = coalesce(p_kind, 'daily') for update;
   if a.id is null then raise exception 'quiz_none'; end if;
   if a.answered_at is not null then raise exception 'quiz_done'; end if;
   select * into v_q from public.quiz_questions where id = a.question_id;
@@ -310,21 +327,21 @@ begin
          points = pts, answered_at = now() where id = a.id;
   if pts > 0 then
     insert into public.quiz_ledger (emp_id, emp_name, branch, kind, points, note, ref)
-    values (me.emp_id, me.name, me.branch, 'answer', pts, case when a.kind = 'review' then 'سؤال مراجعة' when dbl then 'تحدي الخميس' else 'سؤال اليوم' end, 'ans:' || a.id)
+    values (v_pid, me.name, me.branch, 'answer', pts, case when a.kind = 'review' then 'سؤال مراجعة' when dbl then 'تحدي الخميس' else 'سؤال اليوم' end, 'ans:' || a.id)
     on conflict do nothing;
   end if;
   if a.kind = 'daily' then
-    st := public._quiz_streak(me.emp_id, d);
+    st := public._quiz_streak(v_pid, d);
     if st > 0 and st % 7 = 0 then
       insert into public.quiz_ledger (emp_id, emp_name, branch, kind, points, note, ref)
-      values (me.emp_id, me.name, me.branch, 'streak', 20, '🔥 ' || st || ' أيام متتالية', 'streak:' || me.emp_id || ':' || d)
+      values (v_pid, me.name, me.branch, 'streak', 20, '🔥 ' || st || ' أيام متتالية', 'streak:' || v_pid || ':' || d)
       on conflict do nothing;
       if found then st_bonus := 20; end if;
     end if;
   end if;
   return jsonb_build_object('correct', ok, 'timeout', timeout, 'answer', v_q.answer, 'choice', p_choice, 'explain', v_q.explain,
     'points', pts, 'bonus', bonus, 'double', dbl, 'secs', round(v_secs, 1), 'streak', st, 'streak_bonus', st_bonus,
-    'balance', public._quiz_balance(me.emp_id));
+    'balance', public._quiz_balance(v_pid));
 end $$;
 
 -- suggest a question (an owner approves it → +30 points)
@@ -504,7 +521,7 @@ end $$;
 -- ───────────────────────────────────────────── permissions + schedule
 do $$ declare fn text; begin
   for fn in select p.oid::regprocedure::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-            where n.nspname = 'public' and p.proname in ('_quiz_me', '_quiz_pick', '_quiz_streak', '_quiz_board', '_quiz_public', '_quiz_balance', '_quiz_earned', 'quiz_daily_tick') loop
+            where n.nspname = 'public' and p.proname in ('_quiz_me', '_quiz_can_play', '_quiz_pid', '_quiz_owner_board', '_quiz_pick', '_quiz_streak', '_quiz_board', '_quiz_public', '_quiz_balance', '_quiz_earned', 'quiz_daily_tick') loop
     execute format('revoke all on function %s from public, anon, authenticated', fn);
   end loop;
   for fn in select p.oid::regprocedure::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace
