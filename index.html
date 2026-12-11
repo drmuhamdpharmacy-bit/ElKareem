@@ -1351,9 +1351,43 @@ function renderEmployees(){
     <div class="table-wrap"><table><thead><tr><th>الكود</th><th>الاسم</th><th>الدور</th><th>آخر شهر عمل</th><th>إجراءات</th></tr></thead><tbody>${former.map(e=>{const[y,m]=e.leftMk.split('-').map(Number);return`<tr><td><span class="badge badge-gray">${esc(e.id)}</span></td><td style="font-weight:700">${esc(e.name)}</td><td style="font-size:12px;color:var(--text2)">${esc(e.role)}</td><td>${MONTHS_AR[m]} ${y}</td><td style="white-space:nowrap">${e.movedTo?`<span class="badge badge-blue">🔁 انتقل إلى ${esc(branchName(e.movedTo))}</span>`:`<button class="btn btn-success btn-xs" data-restore-emp="${esc(e.id)}">↩️ إرجاع</button> <button class="btn btn-danger btn-xs" data-purge-emp="${esc(e.id)}">🗑 حذف نهائي</button>`}</td></tr>`}).join('')}</tbody></table></div></div>`:''}`;
 }
 
+// ══ HOURS FOR ANY PERIOD ══ (owner / supervisor) e.g. from the 25th to the 10th — straight from the check-ins.
+// Forgotten check-outs count as the branch's normal shift, the same as in the payroll.
+let rangeHrs=null;
+function rangeDefault(){const t=cairo(new Date()),iso=d=>d.toISOString().slice(0,10);return{from:iso(new Date(Date.UTC(t.y,t.m-1,25))),to:t.date}}
+async function loadRangeHours(){
+  const R=rangeHrs;if(!R.from||!R.to||R.from>R.to){showToast('اختار «من» قبل «إلى»','error');return}
+  const bs=isOwner()&&R.all?Object.keys(branchData):[state.branch];
+  const[fy,fm,fd]=R.from.split('-').map(Number),[ty,tm,td]=R.to.split('-').map(Number);
+  R.loading=true;R.err=null;render();
+  try{
+    const res=await Promise.all(bs.map(async b=>{const{data,error}=await sb.rpc('attendance_days',{p_branch:b,p_from:new Date(Date.UTC(fy,fm-1,fd)-4*3600e3).toISOString(),p_to:new Date(Date.UTC(ty,tm-1,td+1)).toISOString(),p_emp:null});if(error)throw error;return(data||[]).filter(r=>r.day>=R.from&&r.day<=R.to).map(r=>({...r,_b:b}))}));
+    const nameOf=(id,b)=>{const l=b===state.branch?employeesAll:((branchData[b]||{}).employees||[]);return(l.find(e=>e.id===id)||employeesAll.find(e=>e.id===id)||{}).name||id};
+    const by={};res.flat().forEach(r=>{const x=by[r.emp_id]||(by[r.emp_id]={id:r.emp_id,name:nameOf(r.emp_id,r._b),days:new Set(),mins:0,forgot:0,open:0,br:{},rows:[]});
+      x.days.add(r.day);x.mins+=r.minutes||0;x.forgot+=r.forgot||0;x.open+=r.open||0;x.br[r._b]=(x.br[r._b]||0)+(r.minutes||0);x.rows.push(r)});
+    R.res=Object.values(by).map(x=>({...x,days:x.days.size,rows:x.rows.sort((a,b)=>a.day<b.day?-1:a.day>b.day?1:0)})).sort((a,b)=>b.mins-a.mins);R.multi=bs.length>1;R.b=state.branch;
+  }catch(e){R.err=errMsg(e)}
+  R.loading=false;render();
+}
+function rangeHoursCard(){
+  if(!isStaff())return'';
+  const R=rangeHrs||(rangeHrs=rangeDefault());if(R.res&&!R.multi&&R.b!==state.branch)R.res=null;const f=x=>{const[,m,d]=x.split('-');return`${+d}/${+m}`};
+  const h2=m=>fmtNum(Math.round(m/60*100)/100,2);
+  const body=R.loading?loadingHTML:R.err?`<p style="color:var(--danger)">${esc(R.err)}</p>`:!R.res?`<p style="color:var(--text3);font-size:13px">اختار الفترة واضغط «احسب».</p>`:!R.res.length?`<p style="color:var(--text3)">لا يوجد حضور مسجّل في الفترة دي.</p>`:
+    `<div class="table-wrap"><table><thead><tr><th>الموظف</th><th>أيام الحضور</th><th>ساعات العمل</th><th>المدة</th><th>نسيان الانصراف</th>${R.multi?'<th>حسب الفرع</th>':''}</tr></thead><tbody>${R.res.map(x=>`<tr><td style="font-weight:700">${esc(x.name)}${x.open?' <span class="badge badge-green">🟢 حاضر الآن</span>':''}</td><td>${x.days}</td><td style="font-weight:800;color:var(--brand)">${h2(x.mins)}</td><td>${fmtMins(x.mins)}</td><td style="color:${x.forgot?'var(--warn)':'var(--text2)'}">${x.forgot||'—'}</td>${R.multi?`<td style="font-size:12px">${Object.entries(x.br).map(([b,m])=>`${esc(branchName(b))}: ${h2(m)}`).join('<br>')}</td>`:''}</tr>
+      <tr class="day-flags"><td colspan="${R.multi?6:5}"><details><summary style="cursor:pointer;color:var(--accent);font-size:12px;font-weight:700">الأيام (${x.rows.length})</summary><div style="font-size:12px;line-height:1.9;margin-top:4px">${x.rows.map(r=>`${fmtDay(r.day)}${R.multi?' · '+esc(branchName(r._b)):''} — حضور <bdi>${r.first_in?fmtTime(r.first_in):'—'}</bdi> · انصراف <bdi>${r.last_out?fmtTime(r.last_out):'—'}</bdi> — <b>${r.minutes?fmtMins(r.minutes):'—'}</b>${r.forgot?' <span class="badge badge-red">نسي الانصراف</span>':''}`).join('<br>')}</div></details></td></tr>`).join('')}
+      <tr style="background:var(--bg3);font-weight:800"><td>الإجمالي (${R.res.length} موظف)</td><td>—</td><td style="color:var(--brand)">${h2(R.res.reduce((s,x)=>s+x.mins,0))}</td><td>${fmtMins(R.res.reduce((s,x)=>s+x.mins,0))}</td><td>${R.res.reduce((s,x)=>s+x.forgot,0)||'—'}</td>${R.multi?'<td></td>':''}</tr></tbody></table></div>`;
+  return`<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>📆 ساعات العمل لفترة تختارها${R.res&&!R.loading?` <span style="font-size:12px;color:var(--text3);font-weight:500">(${f(R.from)} – ${f(R.to)})</span>`:''}</h3>${R.res&&R.res.length&&!R.loading?'<button class="btn btn-ghost btn-sm" id="rng-xlsx">📥 Excel</button>':''}</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px">
+      <div class="form-group" style="margin:0"><label>من يوم</label><input type="date" id="rng-from" value="${R.from}"></div>
+      <div class="form-group" style="margin:0"><label>إلى يوم (شامل)</label><input type="date" id="rng-to" value="${R.to}"></div>
+      ${isOwner()&&branches.length>1?`<label style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700;padding-bottom:10px"><input type="checkbox" id="rng-all" style="width:auto;margin:0"${R.all?' checked':''}> كل الفروع</label>`:''}
+      <button class="btn btn-primary" id="rng-go">🔍 احسب</button></div>
+    <p style="color:var(--text2);font-size:12px;margin-bottom:10px">من الحضور والانصراف بالكود — ${isOwner()&&branches.length>1?'«كل الفروع» بيجمع ساعات الموظف في كل الفروع. ':`فرع ${esc(branchName(state.branch))} فقط. `}يوم نسيان الانصراف بيتحسب بساعات الوردية العادية زي كشف الرواتب.</p>${body}</div>`;
+}
 function renderAttendance(){
   const mk=monthKey();
-  return`${checkinsCard()}<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>📋 ملخص الحضور — ${MONTHS_AR[state.month]} ${state.year}${payRangeHTML()} <span style="font-size:11px;font-weight:500;color:var(--text3)">(الصفوف المعلّمة «تلقائي» من الكود — الباقي يدوي)</span></h3><button class="btn btn-primary" id="save-att-btn">💾 حفظ</button></div>
+  return`${checkinsCard()}${rangeHoursCard()}<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>📋 ملخص الحضور — ${MONTHS_AR[state.month]} ${state.year}${payRangeHTML()} <span style="font-size:11px;font-weight:500;color:var(--text3)">(الصفوف المعلّمة «تلقائي» من الكود — الباقي يدوي)</span></h3><button class="btn btn-primary" id="save-att-btn">💾 حفظ</button></div>
     <div style="background:rgba(245,166,35,.08);border:1px solid rgba(245,166,35,.25);border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:12px;color:var(--gold2)"><strong>تأثير التأخير على KPI:</strong> أقل من 15س ✅ | 15-30س 🟡 | 30-40س 🔴 | أكثر من 40س ❌</div>
     <div class="table-wrap"><table><thead><tr><th>الموظف</th><th>إجمالي الأيام</th><th>في الموعد</th><th>متأخر</th><th>تأخير (ساعات)</th><th>تأخير (دقائق)</th><th>التقييم</th></tr></thead>
     <tbody>${employees.map(e=>{const att=getAttData(e.id,mk),tlH=att.lateHours+(att.lateMinutes/60),dis=att.auto?' disabled':'';return`<tr><td style="font-weight:700">${e.name}${att.auto?' <span class="badge badge-green">تلقائي</span>':''}</td><td><input type="number" class="att-total" data-id="${e.id}"${dis} value="${att.total}" style="width:75px" min="0"></td><td><input type="number" class="att-ontime" data-id="${e.id}"${dis} value="${att.onTime}" style="width:75px" min="0"></td><td><input type="number" class="att-late" data-id="${e.id}"${dis} value="${att.late}" style="width:75px" min="0"></td><td><input type="number" class="att-late-hours" data-id="${e.id}"${dis} value="${att.lateHours}" style="width:80px" min="0"></td><td><input type="number" class="att-late-minutes" data-id="${e.id}"${dis} value="${att.lateMinutes}" style="width:80px" min="0" max="59"></td><td><span class="badge ${tlH>40?'badge-red':tlH>30?'badge-red':tlH>15?'badge-gold':'badge-green'}">${tlH>40?'❌':tlH>30?'🔴':tlH>15?'🟡':'✅'}</span></td></tr>`}).join('')}</tbody></table></div></div>
@@ -2392,6 +2426,12 @@ function bindEvents(){
     const mk=monthKey();withdrawals[mk]=(withdrawals[mk]||[]).filter(x=>x.id!==btn.dataset.wdDel);saveAll();render();showToast('تم الحذف ✓');
   }});
   // Check-ins
+  document.getElementById('rng-go')?.addEventListener('click',()=>{rangeHrs.from=document.getElementById('rng-from').value;rangeHrs.to=document.getElementById('rng-to').value;rangeHrs.all=!!document.getElementById('rng-all')?.checked;loadRangeHours()});
+  document.getElementById('rng-xlsx')?.addEventListener('click',async()=>{const R=rangeHrs;try{await loadScript(XLSX_LIB)}catch(e){showToast(e.message,'error');return}
+    const wb=XLSX.utils.book_new();wb.Workbook={Views:[{RTL:true}]};
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(R.res.map(x=>({'الموظف':x.name,'أيام الحضور':x.days,'ساعات العمل':Math.round(x.mins/60*100)/100,'نسيان الانصراف':x.forgot,...(R.multi?Object.fromEntries(Object.entries(x.br).map(([b,m])=>[branchName(b),Math.round(m/60*100)/100])):{})}))),'الساعات');
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(R.res.flatMap(x=>x.rows.map(r=>({'الموظف':x.name,'اليوم':r.day,...(R.multi?{'الفرع':branchName(r._b)}:{}),'حضور':r.first_in?fmtTime(r.first_in):'','انصراف':r.last_out?fmtTime(r.last_out):'','الساعات':Math.round((r.minutes||0)/60*100)/100,'نسي الانصراف':r.forgot?'نعم':''})))),'الأيام');
+    XLSX.writeFile(wb,`hours-${R.from}-to-${R.to}.xlsx`)});
   document.getElementById('refresh-checkins-btn')?.addEventListener('click',async()=>{delete cache.checkins;await ensureAtt(true);render();saveAll()});
   document.querySelectorAll('[data-ck-kind]').forEach(b=>{b.onclick=()=>{const t=state.checkin?.token;if(t)doCheckin(t,b.dataset.ckKind)}});
   document.querySelectorAll('.forgot-waive').forEach(cb=>{cb.onchange=()=>{const mk=monthKey();if(!monthlyData[mk])monthlyData[mk]={sales:0,gp:0,np:0,hours:{},empSales:{}};const w=monthlyData[mk].forgotWaive||(monthlyData[mk].forgotWaive={});if(cb.checked)w[cb.dataset.id]=true;else delete w[cb.dataset.id];saveAll();render();showToast(cb.checked?'تم إلغاء جزاء النسيان لهذا الشهر':'تم تفعيل الجزاء')}});
