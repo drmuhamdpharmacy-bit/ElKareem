@@ -1353,15 +1353,18 @@ function renderEmployees(){
 
 // ══ HOURS FOR ANY PERIOD ══ (owner / supervisor) e.g. from the 25th to the 10th — straight from the check-ins.
 // Forgotten check-outs count as the branch's normal shift, the same as in the payroll.
-let rangeHrs=null;
+let rangeHrs=null,rangeMy=null;
+// branch name that also works for employees (they don't have the full branch list)
+function rangeBn(b){const sb2=(state.supBranches||[]).find(x=>x.id===b);if(sb2&&sb2.name)return sb2.name;if(!isStaff()){if(b===state.branch&&myView?.emp?.branchName)return myView.emp.branchName;const v=(myOtherViews||{})[b];if(v?.emp?.branchName)return v.emp.branchName}return branchName(b)}
 function rangeDefault(){const t=cairo(new Date()),iso=d=>d.toISOString().slice(0,10);return{from:iso(new Date(Date.UTC(t.y,t.m-1,25))),to:t.date}}
-async function loadRangeHours(){
-  const R=rangeHrs;if(!R.from||!R.to||R.from>R.to){showToast('اختار «من» قبل «إلى»','error');return}
-  const bs=isOwner()&&R.all?Object.keys(branchData):[state.branch];
+async function loadRangeHours(mine){
+  const R=mine?rangeMy:rangeHrs;if(!R.from||!R.to||R.from>R.to){showToast('اختار «من» قبل «إلى»','error');return}
+  if(mine&&(Date.UTC(...R.to.split('-').map((v,i)=>i===1?v-1:+v))-Date.UTC(...R.from.split('-').map((v,i)=>i===1?v-1:+v)))/864e5>366){showToast('الفترة لازم تكون سنة أو أقل','error');return}
+  const me=state.user.empId,bs=mine?[...new Set([state.branch,...Object.keys(myOtherViews||{}),...(state.supBranches||[]).map(x=>x.id),...Object.keys(branchData||{}).filter(b=>(branchData[b].employees||[]).some(e=>e.id===me&&!e.leftMk))])]:isOwner()&&R.all?Object.keys(branchData):[state.branch];
   const[fy,fm,fd]=R.from.split('-').map(Number),[ty,tm,td]=R.to.split('-').map(Number);
   R.loading=true;R.err=null;render();
   try{
-    const res=await Promise.all(bs.map(async b=>{const{data,error}=await sb.rpc('attendance_days',{p_branch:b,p_from:new Date(Date.UTC(fy,fm-1,fd)-4*3600e3).toISOString(),p_to:new Date(Date.UTC(ty,tm-1,td+1)).toISOString(),p_emp:null});if(error)throw error;return(data||[]).filter(r=>r.day>=R.from&&r.day<=R.to).map(r=>({...r,_b:b}))}));
+    const res=await Promise.all(bs.map(async b=>{const{data,error}=await sb.rpc('attendance_days',{p_branch:b,p_from:new Date(Date.UTC(fy,fm-1,fd)-4*3600e3).toISOString(),p_to:new Date(Date.UTC(ty,tm-1,td+1)).toISOString(),p_emp:mine?me:null});if(error){if(mine&&b!==state.branch)return[];throw error}return(data||[]).filter(r=>r.day>=R.from&&r.day<=R.to).map(r=>({...r,_b:b}))}));
     const nameOf=(id,b)=>{const l=b===state.branch?employeesAll:((branchData[b]||{}).employees||[]);return(l.find(e=>e.id===id)||employeesAll.find(e=>e.id===id)||{}).name||id};
     const by={};res.flat().forEach(r=>{const x=by[r.emp_id]||(by[r.emp_id]={id:r.emp_id,name:nameOf(r.emp_id,r._b),days:new Set(),mins:0,forgot:0,open:0,br:{},rows:[]});
       x.days.add(r.day);x.mins+=r.minutes||0;x.forgot+=r.forgot||0;x.open+=r.open||0;x.br[r._b]=(x.br[r._b]||0)+(r.minutes||0);x.rows.push(r)});
@@ -1384,6 +1387,21 @@ function rangeHoursCard(){
       ${isOwner()&&branches.length>1?`<label style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700;padding-bottom:10px"><input type="checkbox" id="rng-all" style="width:auto;margin:0"${R.all?' checked':''}> كل الفروع</label>`:''}
       <button class="btn btn-primary" id="rng-go">🔍 احسب</button></div>
     <p style="color:var(--text2);font-size:12px;margin-bottom:10px">من الحضور والانصراف بالكود — ${isOwner()&&branches.length>1?'«كل الفروع» بيجمع ساعات الموظف في كل الفروع. ':`فرع ${esc(branchName(state.branch))} فقط. `}يوم نسيان الانصراف بيتحسب بساعات الوردية العادية زي كشف الرواتب.</p>${body}</div>`;
+}
+// Employee: my own hours for any period (all my branches)
+function myRangeCard(){
+  if(!state.user?.empId)return'';
+  const R=rangeMy||(rangeMy=rangeDefault()),f=x=>{const[,m,d]=x.split('-');return`${+d}/${+m}`},x=R.res&&R.res[0];
+  const body=R.loading?loadingHTML:R.err?`<p style="color:var(--danger)">${esc(R.err)}</p>`:!R.res?'':!x?`<p style="color:var(--text3)">مفيش حضور مسجّل في الفترة دي.</p>`:
+    `<div class="stats-row"><div class="stats-row-item"><div class="val">${x.days}</div><div class="lbl">أيام الحضور</div></div><div class="stats-row-item"><div class="val" style="color:var(--brand)">${fmtNum(Math.round(x.mins/60*100)/100,2)}</div><div class="lbl">ساعات العمل (${fmtMins(x.mins)})</div></div><div class="stats-row-item"><div class="val" style="color:${x.forgot?'var(--warn)':'var(--success)'}">${x.forgot}</div><div class="lbl">نسيان الانصراف</div></div></div>
+    ${R.multi&&Object.keys(x.br).length>1?`<div style="font-size:13px;margin:4px 0 10px">${Object.entries(x.br).map(([b,m])=>`🏢 ${esc(rangeBn(b))}: <b>${fmtNum(Math.round(m/60*100)/100,2)}</b> ساعة`).join(' · ')}</div>`:''}
+    <div class="table-wrap"><table><thead><tr><th>اليوم</th>${R.multi?'<th>الفرع</th>':''}<th>حضور</th><th>انصراف</th><th>المدة</th></tr></thead><tbody>${x.rows.map(r=>`<tr><td>${fmtDay(r.day)}</td>${R.multi?`<td style="font-size:12px">${esc(rangeBn(r._b))}</td>`:''}<td dir="ltr">${r.first_in?fmtTime(r.first_in):'—'}</td><td dir="ltr">${r.last_out?fmtTime(r.last_out):'—'}</td><td>${r.minutes?fmtMins(r.minutes):'—'}${r.forgot?' <span class="badge badge-red">نسيت الانصراف</span>':''}${r.open?' <span class="badge badge-green">🟢 الآن</span>':''}</td></tr>`).join('')}</tbody></table></div>`;
+  return`<div class="card" style="margin-bottom:16px"><h3 style="margin-bottom:12px">📆 ساعاتي في فترة أختارها${x&&!R.loading?` <span style="font-size:12px;color:var(--text3);font-weight:500">(${f(R.from)} – ${f(R.to)})</span>`:''}</h3>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px">
+      <div class="form-group" style="margin:0"><label>من يوم</label><input type="date" id="myrng-from" value="${R.from}"></div>
+      <div class="form-group" style="margin:0"><label>إلى يوم (شامل)</label><input type="date" id="myrng-to" value="${R.to}"></div>
+      <button class="btn btn-primary" id="myrng-go">🔍 احسب</button></div>
+    <p style="color:var(--text2);font-size:12px;margin-bottom:10px">مثلاً من يوم 25 لحد يوم 10. يوم نسيان الانصراف بيتحسب بساعات الوردية العادية.</p>${body}</div>`;
 }
 function renderAttendance(){
   const mk=monthKey();
@@ -1892,6 +1910,7 @@ function renderMyCheckin(){
   ${openNow&&!c?`<div class="card" style="margin-bottom:16px;border:2px solid var(--brand);background:#f0fdf4;text-align:center;font-size:16px;font-weight:800;color:var(--brand)">🟢 أنت مسجل حضور الآن${multi?' في '+esc(openNow._bn):''} (منذ <span dir="ltr">${fmtTime(openNow.first_in)}</span>) — لا تنسَ مسح الكود عند الانصراف</div>`:''}
   <div class="card" style="margin-bottom:16px"><h3 style="margin-bottom:12px">🗓️ ساعاتي — ${MONTHS_AR[state.month]} ${state.year}${payRangeHTML()} <span style="font-size:11px;color:var(--text3);font-weight:500">(تُحسب تلقائياً من الحضور والانصراف)</span></h3>
     <div style="font-size:13px;margin:-4px 0 12px;color:var(--text2)">🏢 ${multi?'فروعك: '+myBs.map(x=>`<strong style="color:var(--text)">${esc(x.name)}</strong>${x.main?' (الأساسي)':''}`).join('، ')+' — يُحسب حضورك في الفرع الذي تمسح كوده':`فرعك: <strong style="color:var(--text)">${esc(myBs[0].name)}</strong>`}</div>${summary}${list}</div>
+  ${myRangeCard()}
   ${myFixes.length?`<div class="card" style="margin-bottom:16px"><h3 style="margin-bottom:12px">📝 طلبات تعديل الانصراف</h3>${myFixes.map(f=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px;flex-wrap:wrap"><span>${fmtDay(cairo(f.in_at).date)} — حضور <span dir="ltr">${fmtTime(f.in_at)}</span> ← انصراف <span dir="ltr">${fmtTime(f.out_at)}</span></span><span>${leaveStatusBadge(f.status)}${f.status==='pending'?` <button class="btn btn-ghost btn-xs" data-fix-cancel="${f.id}">إلغاء</button>`:''}</span></div>`).join('')}</div>`:''}
   <div class="card"><h3 style="margin-bottom:12px">📍 كيف أسجل الحضور والانصراف؟</h3>
     <ol style="padding-right:20px;line-height:2;font-size:14px;color:var(--text2)">
@@ -2426,6 +2445,7 @@ function bindEvents(){
     const mk=monthKey();withdrawals[mk]=(withdrawals[mk]||[]).filter(x=>x.id!==btn.dataset.wdDel);saveAll();render();showToast('تم الحذف ✓');
   }});
   // Check-ins
+  document.getElementById('myrng-go')?.addEventListener('click',()=>{rangeMy.from=document.getElementById('myrng-from').value;rangeMy.to=document.getElementById('myrng-to').value;loadRangeHours(true)});
   document.getElementById('rng-go')?.addEventListener('click',()=>{rangeHrs.from=document.getElementById('rng-from').value;rangeHrs.to=document.getElementById('rng-to').value;rangeHrs.all=!!document.getElementById('rng-all')?.checked;loadRangeHours()});
   document.getElementById('rng-xlsx')?.addEventListener('click',async()=>{const R=rangeHrs;try{await loadScript(XLSX_LIB)}catch(e){showToast(e.message,'error');return}
     const wb=XLSX.utils.book_new();wb.Workbook={Views:[{RTL:true}]};
