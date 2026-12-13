@@ -58,6 +58,8 @@ const QUIZ = (() => {
 .qz-a:hover:not(:disabled){transform:translateY(-3px)}
 .qz-a:active:not(:disabled){transform:translateY(2px);box-shadow:0 2px 0 rgba(0,0,0,.18)}
 .qz-a .ic{position:absolute;left:14px;top:50%;transform:translateY(-50%);font-size:22px}
+.qz-a.sel{box-shadow:0 0 0 4px #fff,0 0 0 8px #7c3aed,0 6px 0 rgba(0,0,0,.18);transform:scale(1.02)}
+.qz-pick{text-align:center;font-weight:900;color:#7c3aed;background:#f5f3ff;border:2px dashed #c4b5fd;border-radius:12px;padding:8px;margin:4px 0 10px}
 .qz-a.dim{opacity:.35;filter:grayscale(.6)}
 .qz-a.right{background:linear-gradient(135deg,#16a34a,#22c55e)!important;opacity:1;filter:none;animation:qzBounce .6s;box-shadow:0 0 0 4px #bbf7d0,0 0 28px #4ade80}
 .qz-a.wrong{background:linear-gradient(135deg,#dc2626,#ef4444)!important;opacity:1;filter:none;animation:qzShake .5s}
@@ -161,7 +163,7 @@ const QUIZ = (() => {
     if (S.busy) return; S.busy = true;
     try {
       const {data, error} = await sb.rpc('quiz_open', {p_slot: slot, p_kind: kind}); if (error) throw error;
-      S.play = {...data, slot, kind, until: Date.now() + Math.max(0, +data.secs_left) * 1000, picked: null, result: null, sending: false, lastTick: null};
+      S.play = {...data, slot, kind, until: Date.now() + Math.max(0, +data.secs_left) * 1000, picked: null, sel: [], result: null, sending: false, lastTick: null};
       SND.start(); render(); startTimer();
       setTimeout(() => document.getElementById('qz-play')?.scrollIntoView({behavior: 'smooth', block: 'start'}), 50);
     } catch (e) { showToast(errMsg(e), 'error'); load(true); }
@@ -179,14 +181,25 @@ const QUIZ = (() => {
         box.classList.toggle('hurry', left <= 5 && left > 0);
       }
       const s = Math.ceil(left); if (s <= 5 && s > 0 && p.lastTick !== s) { p.lastTick = s; SND.tick(); }
-      if (left <= 0) { clearInterval(S.timer); answer(null); }
+      if (left <= 0) { clearInterval(S.timer); const m = p.pick > 1 && p.sel && p.sel.length ? p.sel.slice() : null; answer(m ? m[0] : null, m); }
     }, 100);
   }
-  async function answer(choice) {
+  // questions with several right answers: «pick» > 1 → tap to select, then confirm
+  const rightOf = (r) => (Array.isArray(r.answers) && r.answers.length ? r.answers : [r.answer]);
+  const picksOf = (r) => (Array.isArray(r.picks) && r.picks.length ? r.picks : r.choice != null ? [r.choice] : []);
+  const pickTxt = (n) => (n === 2 ? 'إجابتين' : n + ' إجابات');
+  function toggle(k) {
+    const p = S.play; if (!p || p.result || p.sending) return;
+    const sel = p.sel || (p.sel = []), i = sel.indexOf(k);
+    if (i >= 0) sel.splice(i, 1); else if (sel.length < p.pick) sel.push(k); else return showToast(`اختار ${pickTxt(p.pick)} بس — شيل واحدة الأول`, 'error');
+    render();
+  }
+  async function answer(choice, choices) {
     const p = S.play; if (!p || p.result || p.sending) return; p.sending = true; p.picked = choice;
     document.querySelectorAll('.qz-a').forEach((b) => { b.disabled = true; });
     try {
-      const {data, error} = await sb.rpc('quiz_answer', {p_slot: p.slot, p_kind: p.kind, p_choice: choice}); if (error) throw error;
+      const args = {p_slot: p.slot, p_kind: p.kind, p_choice: choice}; if (choices) args.p_choices = choices;
+      const {data, error} = await sb.rpc('quiz_answer', args); if (error) throw error;
       clearInterval(S.timer); p.result = data; p.msg = data.correct ? pick(WIN) : data.timeout || choice === null ? pick(TIMEOUT) : pick(LOSE);
       render();
       if (data.correct) {
@@ -238,7 +251,7 @@ const QUIZ = (() => {
         return `<div class="qz-slot ${ok ? 'ok' : 'bad'}"><div style="display:flex;justify-content:space-between;align-items:center"><b>${lab}</b><span style="font-size:22px">${ok ? '✅' : '❌'}</span></div>
           <div style="font-size:26px;font-weight:900;margin:6px 0;color:${ok ? '#16a34a' : '#dc2626'}">${ok ? '+' + r.points + ' ⭐' : 'ولا يهمك 💪'}</div>
           <details><summary style="cursor:pointer;color:#7c3aed;font-weight:800;font-size:13px">شوف السؤال والإجابة</summary>
-          <div style="font-size:14px;margin-top:8px;line-height:1.7"><b>${esc(r.q)}</b><div style="margin-top:6px;color:#166534">✔ ${esc((r.choices || [])[r.answer] || '')}</div>${r.explain ? `<div style="color:var(--text2);margin-top:6px">💡 ${esc(r.explain)}</div>` : ''}</div></details></div>`;
+          <div style="font-size:14px;margin-top:8px;line-height:1.7"><b>${esc(r.q)}</b>${rightOf(r).map((k) => `<div style="margin-top:6px;color:#166534">✔ ${esc((r.choices || [])[k] || '')}</div>`).join('')}${r.explain ? `<div style="color:var(--text2);margin-top:6px">💡 ${esc(r.explain)}</div>` : ''}</div></details></div>`;
       }
       return `<div class="qz-slot" style="text-align:center;background:linear-gradient(135deg,#faf5ff,#fdf2f8)"><b>${lab}</b>${h.thursday ? '<div style="font-size:12px;color:#a16207;font-weight:800">⚡ نقاط مضاعفة</div>' : ''}
         <div><button class="qz-start" data-qz-open="${s.slot}" style="background:linear-gradient(135deg,#7c3aed,#db2777);color:#fff">${s.state === 'open' ? '⏳ كمّل' : '▶ ابدأ'}</button></div>
@@ -257,12 +270,16 @@ const QUIZ = (() => {
     const p = S.play; if (!p) return '';
     const r = p.result, left = r ? 0 : Math.max(0, (p.until - Date.now()) / 1000), f = left / 30;
     const col = f > 0.5 ? '#22c55e' : f > 0.25 ? '#eab308' : '#ef4444';
+    const multi = (p.pick || 1) > 1;
     const btns = (p.choices || []).map((c, i) => {
-      let cls = '';
-      if (r) cls = c.k === r.answer ? 'right' : c.k === r.choice ? 'wrong' : 'dim';
+      let cls = '';const ok = r && rightOf(r).includes(c.k), mine = r && picksOf(r).includes(c.k), on = !r && multi && (p.sel || []).includes(c.k);
+      if (r) cls = ok ? 'right' : mine ? 'wrong' : 'dim'; else if (on) cls = 'sel';
       return `<button class="qz-a ${cls}" data-qz-ans="${c.k}" ${r || p.sending ? 'disabled' : ''} style="background:linear-gradient(135deg,${COLORS[i % 4][0]},${COLORS[i % 4][1]})">
-        <span class="ic">${r ? (c.k === r.answer ? '✔' : c.k === r.choice ? '✖' : '') : ['🅰', '🅱', '🅲', '🅳'][i]}</span>${esc(c.t)}</button>`;
+        <span class="ic">${r ? (ok ? (mine || !multi ? '✔' : '☑️') : mine ? '✖' : '') : on ? '✅' : ['🅰', '🅱', '🅲', '🅳'][i]}</span>${esc(c.t)}</button>`;
     }).join('');
+    const nSel = (p.sel || []).length;
+    const pickBar = multi && !r ? `<div class="qz-pick">✌️ السؤال ده ليه ${pickTxt(p.pick)} صح — اختارهم وبعدين اضغط تأكيد (${nSel}/${p.pick})</div>` : '';
+    const confirmBtn = multi && !r ? `<div style="text-align:center;margin-top:12px"><button class="btn btn-primary" id="qz-confirm" style="font-size:17px;padding:12px 28px" ${nSel === p.pick && !p.sending ? '' : 'disabled'}>✔ تأكيد الإجابة</button></div>` : '';
     const res = r ? `<div class="qz-res ${r.correct ? 'ok' : 'bad'}" id="qz-res"><div class="big">${esc(p.msg)}</div>
         ${r.correct ? `<div style="margin-top:6px;font-weight:800">+${r.points} نقطة${r.bonus ? ` (منها ${r.bonus * (r.double ? 2 : 1)} سرعة ⚡)` : ''}${r.double ? ' — مضاعفة 🔥' : ''} · ${fmtNum(r.secs, 1)} ثانية</div>` : ''}
         ${r.streak_bonus ? `<div style="margin-top:6px;font-weight:900;color:#ea580c">🔥 ${days(r.streak)} متتالية — +${r.streak_bonus} نقطة هدية!</div>` : ''}
@@ -276,7 +293,7 @@ const QUIZ = (() => {
         <div class="n" id="qz-ring-n" style="color:${col}">${r ? (r.correct ? '🎉' : '😅') : Math.ceil(left)}</div></div>
       <div style="flex:1"><span class="badge badge-gray">${CAT_ICON[p.cat] || '🎲'} ${esc(p.cat || '')}</span> ${'⭐'.repeat(p.level || 1)}${p.kind === 'review' ? ' <span class="badge badge-blue">🔁 مراجعة</span>' : ''}${p.double ? ' <span class="badge badge-gold">⚡ ×2</span>' : ''}
         <div class="qz-q" style="margin-top:6px">${esc(p.q)}</div></div></div>
-      <div class="qz-ans">${btns}</div>${res}</div>`;
+      ${pickBar}<div class="qz-ans">${btns}</div>${confirmBtn}${res}</div>`;
   }
   function boardHTML(h) {
     const list = (S.board === 'week' ? h.week : h.month) || [], me = h.me && h.me.emp;
@@ -371,7 +388,7 @@ const QUIZ = (() => {
           ${q.status === 'suggested' ? `<button class="btn btn-ghost btn-sm" data-qz-set="${q.id}" data-to="rejected">🚫 رفض</button>` : ''}
           <button class="btn btn-ghost btn-sm" data-qz-edit="${q.id}">✏️</button><button class="btn btn-ghost btn-sm" data-qz-del="${q.id}">🗑️</button></div></div>
           <div style="font-weight:800;margin-top:8px;line-height:1.7">${esc(q.q)}</div>
-          <div class="ch">${(q.choices || []).map((c, i) => `<div class="${i === q.answer ? 'ok' : ''}">${i === q.answer ? '✔ ' : ''}${esc(c)}</div>`).join('')}</div>
+          ${rightOf(q).length > 1 ? `<span class="badge badge-blue" style="margin-top:6px">✌️ ${rightOf(q).length} إجابات صح</span>` : ''}<div class="ch">${(q.choices || []).map((c, i) => `<div class="${rightOf(q).includes(i) ? 'ok' : ''}">${rightOf(q).includes(i) ? '✔ ' : ''}${esc(c)}</div>`).join('')}</div>
           ${q.explain ? `<div style="font-size:13px;color:var(--text2)">💡 ${esc(q.explain)}</div>` : ''}</div>`).join('') || '<div style="color:var(--text3);text-align:center;padding:20px">لا توجد أسئلة هنا</div>'}`;
     } else if (B.tab === 'requests') {
       const rs = A.requests || [];
@@ -419,8 +436,8 @@ const QUIZ = (() => {
         <div class="form-row"><div class="form-group"><label>التصنيف</label><select id="qz-f-cat">${CATS.map((c) => `<option ${q.cat === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
         <div class="form-group"><label>الصعوبة</label><select id="qz-f-level">${[1, 2, 3].map((l) => `<option value="${l}" ${q.level === l ? 'selected' : ''}>${'⭐'.repeat(l)}</option>`).join('')}</select></div></div>
         <div class="form-group"><label>السؤال</label><textarea id="qz-f-q" rows="2">${esc(q.q)}</textarea></div>
-        <label style="font-size:13px;font-weight:700">الاختيارات — علّم الإجابة الصح ✔</label>
-        ${[0, 1, 2, 3].map((i) => `<div style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="radio" name="qz-f-ans" value="${i}" ${q.answer === i ? 'checked' : ''} style="width:auto">
+        <label style="font-size:13px;font-weight:700">الاختيارات — علّم الإجابة الصح ✔ <span style="font-weight:400;color:var(--text3)">(ممكن تعلّم 2 أو 3 لو السؤال ليه أكتر من إجابة صح)</span></label>
+        ${[0, 1, 2, 3].map((i) => `<div style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" name="qz-f-ans" value="${i}" ${rightOf(q).includes(i) ? 'checked' : ''} style="width:auto">
           <input id="qz-f-c${i}" value="${esc((q.choices || [])[i] || '')}" placeholder="اختيار ${i + 1}"></div>`).join('')}
         <div class="form-group"><label>الشرح (يظهر بعد الإجابة)</label><textarea id="qz-f-ex" rows="2">${esc(q.explain || '')}</textarea></div>
         <div class="modal-footer"><button class="btn btn-ghost" id="modal-cancel-2">إلغاء</button><button class="btn btn-primary" id="qz-f-save">${sug ? 'إرسال 🚀' : 'حفظ'}</button></div>`;
@@ -450,8 +467,9 @@ const QUIZ = (() => {
   const rpc = async (name, args) => { const {data, error} = await sb.rpc(name, args); if (error) throw error; return data; };
   function readQ() {
     const v = (id) => document.getElementById(id).value.trim();
+    const answers = [...document.querySelectorAll('input[name="qz-f-ans"]:checked')].map((x) => +x.value);
     return {cat: v('qz-f-cat'), level: +v('qz-f-level'), q: v('qz-f-q'), choices: [0, 1, 2, 3].map((i) => v('qz-f-c' + i)),
-      answer: +(document.querySelector('input[name="qz-f-ans"]:checked') || {value: 0}).value, explain: v('qz-f-ex')};
+      answers, answer: answers.length ? answers[0] : 0, explain: v('qz-f-ex')};
   }
   function bind() {
     const $ = (id) => document.getElementById(id);
@@ -463,7 +481,8 @@ const QUIZ = (() => {
       document.querySelectorAll('[data-qz-board]').forEach((b) => b.onclick = () => { S.board = b.dataset.qzBoard; render(); });
       document.querySelectorAll('[data-qz-open]').forEach((b) => b.onclick = () => open(+b.dataset.qzOpen, 'daily'));
       document.querySelectorAll('[data-qz-review]').forEach((b) => b.onclick = () => open(0, 'review'));
-      document.querySelectorAll('[data-qz-ans]').forEach((b) => b.onclick = () => answer(+b.dataset.qzAns));
+      document.querySelectorAll('[data-qz-ans]').forEach((b) => b.onclick = () => ((S.play && S.play.pick > 1) ? toggle(+b.dataset.qzAns) : answer(+b.dataset.qzAns)));
+      $('qz-confirm')?.addEventListener('click', () => { const p = S.play; if (p && p.sel && p.sel.length === p.pick) answer(p.sel[0], p.sel.slice()); });
       document.querySelectorAll('[data-page-go]').forEach((b) => b.onclick = () => { state.page = b.dataset.pageGo; render(); });
       $('qz-close')?.addEventListener('click', () => { S.play = null; render(); });
       $('qz-suggest')?.addEventListener('click', () => { state.modal = {type: 'quiz-suggest'}; render(); });
@@ -513,6 +532,8 @@ const QUIZ = (() => {
     const mm = state.modal; if (!mm) return;
     if (mm.type === 'quiz-q' || mm.type === 'quiz-suggest') $('qz-f-save')?.addEventListener('click', () => {
       const q = readQ(); if (q.q.length < 8 || q.choices.some((c) => !c)) return showToast('اكتب السؤال والأربع اختيارات', 'error');
+      if (!q.answers.length) return showToast('علّم الإجابة الصح ✔', 'error');
+      if (q.answers.length > 3) return showToast('مينفعش الأربعة يبقوا صح — علّم 3 بالكتير', 'error');
       if (mm.type === 'quiz-suggest') run(async () => { await rpc('quiz_suggest', {p: q}); state.modal = null; render(); confetti(80); }, '💡 اقتراحك وصل للمالك — شكراً!');
       else run(async () => { await rpc('quiz_q_save', {p: {...q, id: mm.q && mm.q.id, status: 'active'}}); state.modal = null; await loadAdmin(); }, 'تم الحفظ ✓');
     });
