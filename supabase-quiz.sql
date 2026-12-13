@@ -48,6 +48,9 @@ create table if not exists public.quiz_answers (
   answered_at timestamptz,
   unique (emp_id, day, slot, kind)
 );
+-- questions with more than one right answer: «answers» holds them all (null = just «answer»); the player picks that many
+alter table public.quiz_questions add column if not exists answers smallint[];
+alter table public.quiz_answers   add column if not exists picks smallint[];
 create index if not exists quiz_answers_q on public.quiz_answers (question_id);
 create table if not exists public.quiz_ledger (       -- every point earned or spent
   id       bigserial primary key,
@@ -206,9 +209,20 @@ create or replace function public._quiz_owner_board(p_from date, p_to date) retu
       from public.profiles p join public.quiz_answers a on a.emp_id = 'owner:' || p.id and a.day between p_from and p_to
      where p.role = 'owner' group by p.id, p.name) t $$;
 
--- the question as the player sees it: choices shuffled for this person, no answer
+-- the right answer(s) of a question
+create or replace function public._quiz_right(p_q public.quiz_questions) returns smallint[] language sql immutable as $$
+  select case when cardinality(p_q.answers) > 1 then p_q.answers else array[p_q.answer] end $$;
+-- the right answers sent by the bank editor: p.answers (1–3 of 0..3) or p.answer
+create or replace function public._quiz_in_answers(p jsonb) returns smallint[] language sql immutable as $$
+  select case when jsonb_typeof(p -> 'answers') = 'array' and jsonb_array_length(p -> 'answers') > 0
+              then (select array_agg(distinct x::smallint order by x::smallint) from jsonb_array_elements_text(p -> 'answers') x)
+              else array[(p ->> 'answer')::smallint] end $$;
+create or replace function public._quiz_ok_answers(a smallint[]) returns boolean language sql immutable as $$
+  select a is not null and cardinality(a) between 1 and 3 and not exists (select 1 from unnest(a) x where x is null or x not between 0 and 3) $$;
+
+-- the question as the player sees it: choices shuffled for this person, no answer («pick» = how many to choose)
 create or replace function public._quiz_public(p_q public.quiz_questions, p_emp text, p_day date, p_slot int) returns jsonb language sql stable as $$
-  select jsonb_build_object('id', p_q.id, 'cat', p_q.cat, 'level', p_q.level, 'q', p_q.q,
+  select jsonb_build_object('id', p_q.id, 'cat', p_q.cat, 'level', p_q.level, 'q', p_q.q, 'pick', cardinality(public._quiz_right(p_q)),
     'choices', (select jsonb_agg(jsonb_build_object('k', i - 1, 't', t) order by md5(p_emp || p_day || p_slot || i))
                   from jsonb_array_elements_text(p_q.choices) with ordinality c(t, i))) $$;
 
@@ -240,7 +254,7 @@ begin
   select coalesce(jsonb_agg(jsonb_build_object('slot', qd.slot,
            'state', case when an.answered_at is not null then 'done' when an.id is not null then 'open' else 'new' end,
            'result', case when an.answered_at is not null then jsonb_build_object('correct', an.correct, 'points', an.points, 'choice', an.choice,
-                          'answer', q.answer, 'explain', q.explain, 'q', q.q, 'cat', q.cat, 'choices', q.choices) end)
+                          'answer', q.answer, 'answers', to_jsonb(case when cardinality(q.answers) > 1 then q.answers else array[q.answer] end), 'picks', to_jsonb(an.picks), 'explain', q.explain, 'q', q.q, 'cat', q.cat, 'choices', q.choices) end)
          order by qd.slot), '[]'::jsonb)
     into slots
     from public.quiz_days qd left join public.quiz_questions q on q.id = qd.question_id
@@ -303,8 +317,10 @@ begin
     'secs_left', greatest(0, 30 - extract(epoch from now() - a.opened_at)), 'double', p_kind = 'daily' and extract(dow from d) = 4);
 end $$;
 
-create or replace function public.quiz_answer(p_slot int, p_kind text, p_choice int) returns jsonb language plpgsql security definer set search_path to 'public' as $$
+drop function if exists public.quiz_answer(int, text, int);   -- replaced by the version that also takes several picks
+create or replace function public.quiz_answer(p_slot int, p_kind text, p_choice int, p_choices int[] default null) returns jsonb language plpgsql security definer set search_path to 'public' as $$
 declare me public.profiles := public._quiz_me(); v_pid text := public._quiz_pid(me); d date := public._quiz_today(); a public.quiz_answers; v_q public.quiz_questions;
+        v_right smallint[]; v_picks smallint[];
         v_secs numeric; ok boolean; pts int := 0; bonus int := 0; timeout boolean; dbl boolean; st int := 0; st_bonus int := 0;
 begin
   if not public._quiz_can_play(me) then raise exception 'not_allowed'; end if;
@@ -314,7 +330,10 @@ begin
   select * into v_q from public.quiz_questions where id = a.question_id;
   v_secs := extract(epoch from now() - a.opened_at);
   timeout := v_secs > 33;                                                     -- 30 s + a little for the network
-  ok := not timeout and p_choice is not null and p_choice = v_q.answer;
+  v_right := public._quiz_right(v_q);
+  v_picks := (select array_agg(distinct x::smallint order by x::smallint) from unnest(coalesce(p_choices, case when p_choice is not null then array[p_choice] end)) x where x between 0 and 3);
+  ok := not timeout and v_picks is not null and v_picks = (select array_agg(distinct x order by x) from unnest(v_right) x);
+  if p_choice is null then p_choice := v_picks[1]; end if;
   dbl := a.kind = 'daily' and extract(dow from d) = 4;
   if ok then
     if a.kind = 'review' then pts := 5;
@@ -323,7 +342,7 @@ begin
       pts := (10 + bonus) * case when dbl then 2 else 1 end;
     end if;
   end if;
-  update public.quiz_answers set choice = case when timeout then null else p_choice end, correct = ok, secs = round(least(v_secs, 999), 1),
+  update public.quiz_answers set choice = case when timeout then null else p_choice end, picks = case when timeout then null else v_picks end, correct = ok, secs = round(least(v_secs, 999), 1),
          points = pts, answered_at = now() where id = a.id;
   if pts > 0 then
     insert into public.quiz_ledger (emp_id, emp_name, branch, kind, points, note, ref)
@@ -339,7 +358,7 @@ begin
       if found then st_bonus := 20; end if;
     end if;
   end if;
-  return jsonb_build_object('correct', ok, 'timeout', timeout, 'answer', v_q.answer, 'choice', p_choice, 'explain', v_q.explain,
+  return jsonb_build_object('correct', ok, 'timeout', timeout, 'answer', v_q.answer, 'answers', to_jsonb(v_right), 'choice', p_choice, 'picks', to_jsonb(v_picks), 'explain', v_q.explain,
     'points', pts, 'bonus', bonus, 'double', dbl, 'secs', round(v_secs, 1), 'streak', st, 'streak_bonus', st_bonus,
     'balance', public._quiz_balance(v_pid));
 end $$;
@@ -350,9 +369,10 @@ declare me public.profiles := public._quiz_me(); v_id bigint;
 begin
   if not public._quiz_is_player(me) then raise exception 'not_allowed'; end if;
   if length(btrim(coalesce(p ->> 'q', ''))) < 8 or jsonb_typeof(p -> 'choices') <> 'array' or jsonb_array_length(p -> 'choices') <> 4
-     or (p ->> 'answer')::int not between 0 and 3 then raise exception 'quiz_bad_question'; end if;
-  insert into public.quiz_questions (cat, level, q, choices, answer, explain, status, author_emp, author_name)
-  values (coalesce(nullif(p ->> 'cat', ''), 'متنوع'), coalesce((p ->> 'level')::int, 1), btrim(p ->> 'q'), p -> 'choices', (p ->> 'answer')::int,
+     or not public._quiz_ok_answers(public._quiz_in_answers(p)) then raise exception 'quiz_bad_question'; end if;
+  insert into public.quiz_questions (cat, level, q, choices, answer, answers, explain, status, author_emp, author_name)
+  values (coalesce(nullif(p ->> 'cat', ''), 'متنوع'), coalesce((p ->> 'level')::int, 1), btrim(p ->> 'q'), p -> 'choices', (public._quiz_in_answers(p))[1],
+          case when cardinality(public._quiz_in_answers(p)) > 1 then public._quiz_in_answers(p) end,
           nullif(btrim(coalesce(p ->> 'explain', '')), ''), 'suggested', me.emp_id, me.name)
   returning id into v_id;
   perform public._notify_user(o.id, null, me.branch, 'quiz', '💡 سؤال مقترح جديد', me.name || ' اقترح سؤالاً — راجعه في «بنك الأسئلة»', '?p=quiz_bank', 'quizsug:' || v_id)
@@ -418,15 +438,17 @@ declare me public.profiles := public._quiz_me(); v_id bigint := nullif(p ->> 'id
 begin
   if me.role is distinct from 'owner' then raise exception 'owner_only'; end if;
   if length(btrim(coalesce(p ->> 'q', ''))) < 8 or jsonb_typeof(p -> 'choices') <> 'array' or jsonb_array_length(p -> 'choices') <> 4
-     or (p ->> 'answer')::int not between 0 and 3 then raise exception 'quiz_bad_question'; end if;
+     or not public._quiz_ok_answers(public._quiz_in_answers(p)) then raise exception 'quiz_bad_question'; end if;
   if v_id is null then
-    insert into public.quiz_questions (cat, level, q, choices, answer, explain, status, author_name)
-    values (coalesce(nullif(p ->> 'cat', ''), 'متنوع'), coalesce((p ->> 'level')::int, 1), btrim(p ->> 'q'), p -> 'choices', (p ->> 'answer')::int,
+    insert into public.quiz_questions (cat, level, q, choices, answer, answers, explain, status, author_name)
+    values (coalesce(nullif(p ->> 'cat', ''), 'متنوع'), coalesce((p ->> 'level')::int, 1), btrim(p ->> 'q'), p -> 'choices', (public._quiz_in_answers(p))[1],
+            case when cardinality(public._quiz_in_answers(p)) > 1 then public._quiz_in_answers(p) end,
             nullif(btrim(coalesce(p ->> 'explain', '')), ''), coalesce(nullif(p ->> 'status', ''), 'active'), me.name)
     returning id into v_id;
   else
     update public.quiz_questions set cat = coalesce(nullif(p ->> 'cat', ''), cat), level = coalesce((p ->> 'level')::int, level), q = btrim(p ->> 'q'),
-           choices = p -> 'choices', answer = (p ->> 'answer')::int, explain = nullif(btrim(coalesce(p ->> 'explain', '')), '') where id = v_id;
+           choices = p -> 'choices', answer = (public._quiz_in_answers(p))[1],
+           answers = case when cardinality(public._quiz_in_answers(p)) > 1 then public._quiz_in_answers(p) end, explain = nullif(btrim(coalesce(p ->> 'explain', '')), '') where id = v_id;
   end if;
   return v_id;
 end $$;
@@ -521,7 +543,7 @@ end $$;
 -- ───────────────────────────────────────────── permissions + schedule
 do $$ declare fn text; begin
   for fn in select p.oid::regprocedure::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-            where n.nspname = 'public' and p.proname in ('_quiz_me', '_quiz_can_play', '_quiz_pid', '_quiz_owner_board', '_quiz_pick', '_quiz_streak', '_quiz_board', '_quiz_public', '_quiz_balance', '_quiz_earned', 'quiz_daily_tick') loop
+            where n.nspname = 'public' and p.proname in ('_quiz_me', '_quiz_right', '_quiz_in_answers', '_quiz_ok_answers', '_quiz_can_play', '_quiz_pid', '_quiz_owner_board', '_quiz_pick', '_quiz_streak', '_quiz_board', '_quiz_public', '_quiz_balance', '_quiz_earned', 'quiz_daily_tick') loop
     execute format('revoke all on function %s from public, anon, authenticated', fn);
   end loop;
   for fn in select p.oid::regprocedure::text from pg_proc p join pg_namespace n on n.oid = p.pronamespace
