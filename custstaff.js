@@ -7,7 +7,7 @@
 const CUST = (() => {
   const S = {orders: {}, loading: {}, missing: false, found: undefined, coupon: null, timer: null, newCount: 0, zoom: null, img: {}, findPhone: '', couponCode: '', dirty: false,
     rc: {}, rcMissing: false, rcPhone: '', rcFound: null, rimg: {}, reward: null, rewardCode: '', health: null};
-  const isStaffRole = () => state.user && ['owner', 'senior', 'employee'].includes(state.user.role);
+  const isStaffRole = () => state.user && (['owner', 'senior', 'employee'].includes(state.user.role) || (typeof kioskActing === 'function' && kioskActing()));   // + «شاشة الحضور» with a picked employee
   const KIND = {refill: '🛍️ علاج شهري', prescription: '📄 روشتة', consult: '💬 استشارة', other: '🛍️ طلب'};
   const STATUS = {new: ['جديد — لم يستلمه أحد', 'badge-red'], taken: ['قيد التنفيذ', 'badge-gold'], done: ['تم', 'badge-green'], cancelled: ['ملغي', 'badge-gray']};
   const SERVICES = ['قياس ضغط', 'قياس سكر', 'قياس سكر و ضغط', 'قياس ضغط منزلي', 'قياس سكر منزلي', 'حقن', 'حقن منزلية', 'جلسات نيبولايزر', 'تركيب كانيولا / محاليل',

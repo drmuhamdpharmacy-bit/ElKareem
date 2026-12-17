@@ -49,7 +49,8 @@ const CRM = (() => {
   // ---------------------------------------------------------------- helpers
   const isStaffU = () => typeof isStaff === 'function' && isStaff();
   const isOwnerU = () => typeof isOwner === 'function' && isOwner();
-  const canUse = () => !!state.user && ['owner', 'senior', 'employee'].includes(state.user.role);
+  const canUse = () => !!state.user && (['owner', 'senior', 'employee'].includes(state.user.role) || (typeof kioskActing === 'function' && kioskActing()));
+  const kioskEmp = () => (typeof kioskActing === 'function' && kioskActing() ? kioskActor : null);   // «شاشة الحضور»: the picked employee
   const todayISO = () => cairo(Date.now()).date;
   const addDays = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const fmtD = iso => { if (!iso) return '—'; const [y, m, d] = String(iso).slice(0, 10).split('-'); return `${d}/${m}/${y}`; };
@@ -86,12 +87,13 @@ const CRM = (() => {
   const branchOpts = (sel, allLabel) => (allLabel ? `<option value="">${allLabel}</option>` : '') +
     branchList().map(b => `<option value="${esc(b.id)}"${b.id === sel ? ' selected' : ''}>${esc(b.name)}</option>`).join('');
   // owners can be «الموظف المسؤول» too: an owner without an employee code uses "OWN-…" (supabase-notifications.sql)
-  const myCode = () => state.user?.empId || (state.user?.role === 'owner' && state.user.id ? 'OWN-' + String(state.user.id).replace(/-/g, '').slice(0, 8) : null);
+  const myCode = () => kioskEmp()?.emp_id || state.user?.empId || (state.user?.role === 'owner' && state.user.id ? 'OWN-' + String(state.user.id).replace(/-/g, '').slice(0, 8) : null);
   function staffList() {
     if (isStaffU()) {
       let list; try { list = allEmployees().filter(e => !e.leftMk); } catch { list = employees || []; }
       return [...list, ...(S.owners || []).filter(o => !list.some(e => e.id === o.id)).map(o => ({id: o.id, name: '👑 ' + o.name, owner: true}))];
     }
+    if (kioskEmp()) return [{id: kioskEmp().emp_id, name: kioskEmp().name}];
     return state.user.empId ? [{id: state.user.empId, name: state.user.name}] : [];
   }
   function empName(id) {
@@ -146,7 +148,7 @@ const CRM = (() => {
       .map(([id, p]) => ({id, icon: p.icon, label: p.label, badge: id === 'crm_followups' ? (S.dueCount || 0) || '' : ''}));
     const g = {group: 'متابعة العملاء', items};
     const at = groups.findIndex(x => x.group === 'حسابي');
-    if (state.user.role === 'employee') return [g, ...groups];
+    if (state.user.role === 'employee' || kioskEmp()) return [g, ...groups];
     groups.splice(at < 0 ? groups.length : at + (at === 0 ? 1 : 0), 0, g);   // supervisors have «حسابي» first
     return groups;
   }
@@ -210,7 +212,7 @@ const CRM = (() => {
           ${r.allergies ? `<span class="crm-allergy">⚠️ حساسية: ${esc(r.allergies)}</span>` : ''}</div>
         ${r.instructions ? `<div class="crm-hint">💡 ${esc(r.instructions)}</div>` : ''}
         ${r.notes ? `<div class="crm-hint" style="white-space:pre-line">📝 ${esc(r.notes)}</div>` : ''}
-        <div class="crm-hint">${isStaffU() || r.assigned_emp !== state.user.empId ? `المسؤول: ${esc(empName(r.assigned_emp))}` : ''}
+        <div class="crm-hint">${isStaffU() || r.assigned_emp !== myCode() ? `المسؤول: ${esc(empName(r.assigned_emp))}` : ''}
           ${r.outcome ? ` · النتيجة: ${esc(r.outcome)}` : ''}${r.done_by_name ? ` · سجّلها: ${esc(r.done_by_name)} ${fmtDT(r.done_at)}` : ''}</div>
       </div>
       <div class="acts">
