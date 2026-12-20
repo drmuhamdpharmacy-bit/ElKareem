@@ -593,27 +593,59 @@ function getTotalUnread(){if(state.user&&state.user.empId)return empMessages(sta
 // The owner may set a part's mark by hand for one employee and month (monthly_data[mk].kpiEdit[emp][part]).
 const KPI_PARTS=[{k:'missions',l:'المهام'},{k:'hours',l:'حصة الساعات'},{k:'sales',l:'المبيعات الشخصية'},{k:'attendance',l:'الحضور'},{k:'punctuality',l:'الانضباط'},{k:'lateness',l:'إجمالي التأخير'},{k:'satisfaction',l:'متابعة العملاء (CRM)'},{k:'teamwork',l:'العمل الجماعي'}];
 function kpiEditsOf(empId,mk){return((getMonthData(mk).kpiEdit||{})[empId])||{}}
+// An employee who works in more than one branch is marked on ALL of them together (owner's rule):
+// tasks, attendance and lateness are pooled; hours and personal sales add up the share of each branch.
+function kpiBranchesOf(empId,mk){
+  if(!isStaff())return[state.branch];
+  const act=e=>e.id===empId&&(!e.leftMk||mkOrd(e.leftMk)>=mkOrd(mk));
+  return[state.branch,...Object.keys(branchData||{}).filter(b=>b!==state.branch&&(branchData[b].employees||[]).some(act))];
+}
+function kpiRaw(empId,mk){
+  const md=getMonthData(mk),n=employees.length||1;
+  const totalHours=Object.values(md.hours||{}).reduce((s,h)=>s+h,0)||1,totalES=Object.values(md.empSales||{}).reduce((s,v)=>s+v,0)||1;
+  const att=getAttData(empId,mk);
+  return{b:state.branch,h:md.hours[empId]||0,hShare:((md.hours[empId]||0)/totalHours)*n,hAvg:totalHours/n,
+    s:(md.empSales||{})[empId]||0,sShare:(((md.empSales||{})[empId]||0)/totalES)*n,sAvg:totalES/n,
+    mis:(missions[mk]||[]).filter(m=>m.empId===empId&&m.score!==undefined).map(m=>m.score),
+    total:att.total||0,onTime:att.onTime||0,late:att.late||0,lateMin:(att.lateHours||0)*60+(att.lateMinutes||0),ed:kpiEditsOf(empId,mk)};
+}
+// A supervisor has only their own branch loaded: for a two-branch employee they reuse the combined KPI
+// the owner last saved in the employee's snapshot (so they never overwrite it with a one-branch score).
+const _kpiViewParse={};
+function kpiFromView(empId,mk){
+  for(const id of[`${empId}@${state.branch}`,empId]){
+    const str=_viewSynced[id];if(!str)continue;
+    const v=_kpiViewParse[str]||(_kpiViewParse[str]=(()=>{try{return JSON.parse(str)}catch{return null}})());
+    const m=v?.months?.[mk];
+    if(m&&Array.isArray(m.kpiBranches)&&m.kpiBranches.length>1&&m.kpiBranches.some(b=>!branchData[b])&&Array.isArray(m.kpiParts))
+      return{parts:m.kpiParts.map(x=>({...x,edit:x.edit?{score:x.s,note:x.edit.note||'',by:'',at:''}:null})),multi:true,branches:m.kpiBranches,score:m.kpi,fromOwner:true};
+  }
+  return null;
+}
 function kpiBreakdown(empId,mk){
-  const w=kpiWeights,md=getMonthData(mk),n=employees.length||1,f=x=>fmtNum(Math.round(x*10)/10);
-  const empHours=md.hours[empId]||0,totalHours=Object.values(md.hours||{}).reduce((s,h)=>s+h,0)||1;
-  const att=getAttData(empId,mk),totalLateH=att.lateHours+(att.lateMinutes/60);
-  const empSales=(md.empSales||{})[empId]||0,totalES=Object.values(md.empSales||{}).reduce((s,v)=>s+v,0)||1;
-  const mis=(missions[mk]||[]).filter(m=>m.empId===empId&&m.score!==undefined);
+  if(isStaff()&&!isOwner()){const c=kpiFromView(empId,mk);if(c)return c}
+  const w=kpiWeights,f=x=>fmtNum(Math.round(x*10)/10);
+  const bs=kpiBranchesOf(empId,mk),raws=bs.map(b=>withBranch(b,()=>kpiRaw(empId,mk))),multi=raws.length>1;
+  const sum=k=>raws.reduce((t,r)=>t+r[k],0),mis=raws.flatMap(r=>r.mis);
+  const per=(fn)=>multi?' ('+raws.map(r=>`${branchName(r.b)}: ${fn(r)}`).join(' · ')+')':'';
+  const empHours=sum('h'),hShare=sum('hShare'),empSales=sum('s'),sShare=sum('sShare');
+  const att={total:sum('total'),onTime:sum('onTime'),late:sum('late')},lateMin=sum('lateMin'),totalLateH=lateMin/60;
   const crmS=CRM.kpiScore(empId,mk),crmD=CRM.kpiDetail?CRM.kpiDetail(empId,mk):null;
   const auto={
-    missions:mis.length?[mis.reduce((s,m)=>s+m.score,0)/mis.length,`متوسط تقييم ${mis.length} مهمة`]:[70,'لا توجد مهام مُقيَّمة هذا الشهر — درجة افتراضية'],
-    hours:[Math.min(100,(empHours/totalHours)*n*100),`${f(empHours)} ساعة — متوسط الفرع ${f(totalHours/n)} ساعة`],
-    sales:empSales>0?[Math.min(100,(empSales/totalES)*n*80),`${fmtNum(empSales)} ج.م — متوسط الفرع ${fmtNum(Math.round(totalES/n))} ج.م`]:[50,'لم تُسجَّل مبيعات شخصية — درجة افتراضية'],
-    attendance:att.total>0?[att.onTime/att.total*100,`${att.onTime} يوم في الموعد من ${att.total}`]:[75,'لا يوجد حضور بعد — درجة افتراضية'],
-    punctuality:att.total>0?[(1-(att.late/att.total))*100,`${att.late} يوم تأخير من ${att.total}`]:[80,'لا يوجد حضور بعد — درجة افتراضية'],
-    lateness:[totalLateH>40?0:totalLateH>30?20:totalLateH>15?70:totalLateH>0?90:100,totalLateH>0?`إجمالي التأخير ${att.lateHours}س ${att.lateMinutes}د`:'بدون تأخير'],
+    missions:mis.length?[mis.reduce((s,x)=>s+x,0)/mis.length,`متوسط تقييم ${mis.length} مهمة${multi?' في كل الفروع':''}`]:[70,'لا توجد مهام مُقيَّمة هذا الشهر — درجة افتراضية'],
+    hours:[Math.min(100,hShare*100),multi?`${f(empHours)} ساعة في كل الفروع${per(r=>`${f(r.h)} من متوسط ${f(r.hAvg)}`)}`:`${f(empHours)} ساعة — متوسط الفرع ${f(raws[0].hAvg)} ساعة`],
+    sales:empSales>0?[Math.min(100,sShare*80),multi?`${fmtNum(empSales)} ج.م في كل الفروع${per(r=>r.s>0?`${fmtNum(r.s)} من متوسط ${fmtNum(Math.round(r.sAvg))}`:'لا يوجد')}`:`${fmtNum(empSales)} ج.م — متوسط الفرع ${fmtNum(Math.round(raws[0].sAvg))} ج.م`]:[50,'لم تُسجَّل مبيعات شخصية — درجة افتراضية'],
+    attendance:att.total>0?[att.onTime/att.total*100,`${att.onTime} يوم في الموعد من ${att.total}${multi?' في كل الفروع':''}`]:[75,'لا يوجد حضور بعد — درجة افتراضية'],
+    punctuality:att.total>0?[(1-(att.late/att.total))*100,`${att.late} يوم تأخير من ${att.total}${multi?' في كل الفروع':''}`]:[80,'لا يوجد حضور بعد — درجة افتراضية'],
+    lateness:[totalLateH>40?0:totalLateH>30?20:totalLateH>15?70:totalLateH>0?90:100,totalLateH>0?`إجمالي التأخير ${Math.floor(lateMin/60)}س ${Math.round(lateMin%60)}د${multi?' في كل الفروع':''}`:'بدون تأخير'],
     satisfaction:crmS!=null?[crmS,crmD?`${crmD.on_time||0} في موعدها، ${crmD.late||0} متأخرة، ${crmD.overdue||0} لم تُنفذ — من ${crmD.due||0} مستحقة`:'متابعات العملاء']:[75,'لا توجد متابعات مستحقة — درجة افتراضية'],
     teamwork:[80,'ثابتة لكل الموظفين — يمكن للمالك تعديلها'],
   };
-  const ed=kpiEditsOf(empId,mk);
+  // a mark set by hand: this branch's first, else the one set in another branch
+  const ed={};[...raws].reverse().forEach(r=>Object.assign(ed,r.ed));
   const parts=KPI_PARTS.map(({k,l})=>{const[as,why]=auto[k],e=ed[k]&&isFinite(+ed[k].score)?ed[k]:null,sc=e?Math.min(100,Math.max(0,+e.score)):as,wt=+w[k]||0;
     return{k,l,w:wt,auto:Math.round(as),s:Math.round(sc),why,pts:Math.round(sc*wt/100*10)/10,edit:e?{score:+e.score,note:e.note||'',by:e.by||'',at:e.at||''}:null}});
-  return{parts,score:Math.min(100,Math.max(0,Math.round(parts.reduce((t,p)=>t+p.s*p.w/100,0))))};
+  return{parts,multi,branches:bs,score:Math.min(100,Math.max(0,Math.round(parts.reduce((t,p)=>t+p.s*p.w/100,0))))};
 }
 function getKPI(empId,mk){return kpiBreakdown(empId,mk).score}
 function kpiPartsTable(parts,canEdit){
@@ -810,10 +842,10 @@ function allMonthKeys(){
   return[...ks];
 }
 function empMonthStats(emp,mk){
-  const md=getMonthData(mk),commData=calcCommission(md.sales||0,mk),hrs=(md.hours||{})[emp.id]||0,sal=calcSalary(emp,hrs);
+  const bd=kpiBreakdown(emp.id,mk),md=getMonthData(mk),commData=calcCommission(md.sales||0,mk),hrs=(md.hours||{})[emp.id]||0,sal=calcSalary(emp,hrs);
   const comm=emp.commPct>0?commData.pool*(emp.commPct/100):0,{total:bt}=getEmpBonuses(emp.id,mk),{total:pt}=getEmpPenalties(emp.id,mk);
   const a=autoAtt(emp.id,mk),fp=forgotPenalty(emp,a,branchCfg(),isWaived(emp.id,mk)),lp=latePenalty(emp,a,branchCfg(),isWaived(emp.id,mk)),w=getEmpWithdrawals(emp.id,mk),wd=w.total;
-  return{hrs,sal,comm,bt,pt,wd,wdList:w.list.map(x=>({date:x.date,type:x.type,amount:+x.amount,note:x.note||''})),ptManual:pt-fp.amount-lp.amount,forgotWaived:isWaived(emp.id,mk),ptDays:dayPen(emp.id,mk).days,ptDayAmt:dayPen(emp.id,mk).amt,net:sal+comm+bt-pt-wd,kpi:getKPI(emp.id,mk),kpiParts:kpiBreakdown(emp.id,mk).parts.map(({k,l,w,s,auto,why,pts,edit})=>({k,l,w,s,auto,why,pts,edit:edit?{note:edit.note}:null})),att:getAttData(emp.id,mk),empSales:(md.empSales||{})[emp.id]||0,salesPct:salesShare(md,emp.id),commOff:!!commData.off,lateExcused:excusesOf(emp.id,mk).map(x=>({date:x.date,note:x.note||''})),lateWaived:lateWaivedOf(emp.id,mk).map(x=>({date:x.date})),lateFree:lateFreeOf(mk).map(x=>({date:x.date,note:x.note||''})),badges:empBadges(emp.id,mk).map(x=>{const b=badgeOf(x);return{k:b.k,icon:b.icon,name:b.name,desc:b.desc,note:x.note||''}}),commRate:commData.rate,auto:!!a,forgotPen:fp,forgotWaived:fp.waived};
+  return{hrs,sal,comm,bt,pt,wd,wdList:w.list.map(x=>({date:x.date,type:x.type,amount:+x.amount,note:x.note||''})),ptManual:pt-fp.amount-lp.amount,forgotWaived:isWaived(emp.id,mk),ptDays:dayPen(emp.id,mk).days,ptDayAmt:dayPen(emp.id,mk).amt,net:sal+comm+bt-pt-wd,kpi:bd.score,kpiBranches:bd.branches,kpiParts:bd.parts.map(({k,l,w,s,auto,why,pts,edit})=>({k,l,w,s,auto,why,pts,edit:edit?{note:edit.note}:null})),att:getAttData(emp.id,mk),empSales:(md.empSales||{})[emp.id]||0,salesPct:salesShare(md,emp.id),commOff:!!commData.off,lateExcused:excusesOf(emp.id,mk).map(x=>({date:x.date,note:x.note||''})),lateWaived:lateWaivedOf(emp.id,mk).map(x=>({date:x.date})),lateFree:lateFreeOf(mk).map(x=>({date:x.date,note:x.note||''})),badges:empBadges(emp.id,mk).map(x=>{const b=badgeOf(x);return{k:b.k,icon:b.icon,name:b.name,desc:b.desc,note:x.note||''}}),commRate:commData.rate,auto:!!a,forgotPen:fp,forgotWaived:fp.waived};
 }
 // employee's share of the branch's total sales for the month (0 when the employee has no sales entered)
 function salesShare(md,empId){const es=(md.empSales||{})[empId]||0,tot=+md.sales||0;return es>0&&tot>0?Math.round(es/tot*1000)/10:0}
@@ -2302,6 +2334,7 @@ function renderModal(){
     const ep=m.part&&bd.parts.find(p=>p.k===m.part);
     content=`<div class="modal-header"><h3>🔍 KPI — ${esc(e.name)} — ${MONTHS_AR[state.month]} ${state.year}</h3><button class="modal-close" id="modal-cancel">✕</button></div>
       <div style="display:flex;align-items:center;gap:14px;margin-bottom:12px"><div style="font-size:40px;font-weight:800;color:${kpiColor(bd.score)}">${bd.score}</div><div style="color:var(--text2)">${kpiLabel(bd.score)}<div style="font-size:12px">الأوزان من أعلى صفحة «محرك KPI»${own?' — يمكنك تعديل درجة أي جزء لهذا الموظف في هذا الشهر':''}</div></div></div>
+      ${bd.multi?`<div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:13px">🏢 بيشتغل في أكتر من فرع — الـ KPI محسوب على شغله في ${bd.branches.map(b=>esc(branchName(b))).join(' + ')} مع بعض${bd.fromOwner?' (آخر حساب حفظه المالك)':''}</div>`:''}
       ${kpiPartsTable(bd.parts,own)}
       ${own&&ep?`<div style="background:var(--bg3);border-radius:10px;padding:12px;margin-top:12px"><div style="font-weight:800;margin-bottom:8px">✏️ تعديل «${esc(ep.l)}» — التلقائي ${ep.auto}/100</div>
         <div class="form-row"><div class="form-group"><label>الدرجة الجديدة (0 – 100)</label><input type="number" id="kpi-ed-score" min="0" max="100" value="${ep.edit?ep.edit.score:ep.s}"></div>
