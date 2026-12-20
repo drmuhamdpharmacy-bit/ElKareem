@@ -582,7 +582,7 @@ function render() {
   if (S.celebrate) { const c = S.celebrate; S.celebrate = null; setTimeout(() => { confetti(); toast(c === 'card' ? '🎉 بطاقتك اكتملت — جايزتك جاهزة!' : '🌿 ختم جديد على بطاقتك!'); }, 300); }
 }
 
-// ---------------------------------------------------------------- photo (shrunk to max 1400 px, about 0.5–1 MB)
+// ---------------------------------------------------------------- photo (shrunk to max 1100 px, about 130–200 KB — still easy to read)
 function readPhoto(file, key = 'img') {
   if (!file) return;
   if (file.size > 60 * 1024 * 1024) { toast('الصورة كبيرة جداً', true); return; }
@@ -590,9 +590,9 @@ function readPhoto(file, key = 'img') {
   img.onerror = () => { URL.revokeObjectURL(url); toast('تعذّر قراءة الصورة — جرّب «من المعرض»', true); };
   img.onload = () => {
     URL.revokeObjectURL(url);
-    const k = Math.min(1, 1400 / Math.max(img.naturalWidth, img.naturalHeight)), w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
+    const k = Math.min(1, 1100 / Math.max(img.naturalWidth, img.naturalHeight)), w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
     const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h);
-    S[key] = c.toDataURL('image/jpeg', 0.8); render();
+    S[key] = c.toDataURL('image/jpeg', 0.65); render();
   };
   img.src = url;
 }
