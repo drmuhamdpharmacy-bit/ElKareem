@@ -6,7 +6,7 @@
 // ════════════════════════════════════════════════════════════════════
 const CUST = (() => {
   const S = {orders: {}, loading: {}, missing: false, found: undefined, coupon: null, timer: null, newCount: 0, zoom: null, img: {}, findPhone: '', couponCode: '', dirty: false,
-    rc: {}, rcMissing: false, rcPhone: '', rcFound: null, rimg: {}, reward: null, rewardCode: '', health: null};
+    rc: {}, rcMissing: false, rcPhone: '', rcFound: null, rimg: {}, reward: null, rewardCode: '', health: null, ph: null, phLoading: false, phMissing: false, dl: null, dlFrom: '', dlTo: ''};
   const isStaffRole = () => state.user && (['owner', 'senior', 'employee'].includes(state.user.role) || (typeof kioskActing === 'function' && kioskActing()));   // + «شاشة الحضور» with a picked employee
   const KIND = {refill: '🛍️ علاج شهري', prescription: '📄 روشتة', consult: '💬 استشارة', other: '🛍️ طلب'};
   const STATUS = {new: ['جديد — لم يستلمه أحد', 'badge-red'], taken: ['قيد التنفيذ', 'badge-gold'], done: ['تم', 'badge-green'], cancelled: ['ملغي', 'badge-gray']};
@@ -201,6 +201,108 @@ const CUST = (() => {
       <div style="font-size:11px;color:var(--text3);margin-top:6px">مثال بعد منتصف الليل: من 09:00 إلى 02:00. بدون مواعيد: يظهر «مفتوح» فقط عند وجود موظف مسجّل حضور.</div></div>`;
   }
 
+  // ---------------------------------------------------------------- 💾 photos + space (owner) — supabase-cust-photos.sql
+  // Only the PHOTO is ever deleted (the customer, the order / receipt and the stamps stay), and by default only after
+  // the owner downloaded it: a ZIP with every photo + an Excel sheet with the data of each one.
+  const JSZIP_LIB = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
+  const MB = (b) => fmtNum((+b || 0) / 1048576, 1) + ' MB';
+  async function loadPhotos(force) {
+    if (S.phLoading || (S.ph && !force) || state.user.role !== 'owner') return;
+    S.phLoading = true;
+    const {data, error} = await sb.rpc('owner_cust_photos_info');
+    S.phLoading = false;
+    if (error) { S.phMissing = /does not exist|schema cache/i.test(error.message); S.ph = {error: S.phMissing ? '' : errText(error)}; }
+    else { S.phMissing = false; S.ph = data; }
+    if (!state.modal && !busyTyping()) render();
+  }
+  function photosCard() {
+    if (state.user.role !== 'owner') return '';
+    loadPhotos(false);
+    const h = S.ph, title = '<h3>💾 صور العملاء والمساحة</h3>';
+    if (S.phMissing) return `<div class="card" style="margin-bottom:16px">${title}<p style="color:var(--danger);margin-top:8px">شغّل ملف <strong>supabase-cust-photos.sql</strong> في Supabase الأول.</p></div>`;
+    if (!h) return `<div class="card" style="margin-bottom:16px">${title}${loadingHTML}</div>`;
+    if (h.error) return `<div class="card" style="margin-bottom:16px">${title}<p style="color:var(--danger)">${esc(h.error)}</p></div>`;
+    const pct = Math.min(100, Math.round((h.db_bytes / h.db_limit) * 100)), col = pct >= 90 ? 'var(--danger)' : pct >= 70 ? 'var(--warn)' : 'var(--success)';
+    const perDay = (h.last_30_bytes || 0) / 30, steady = perDay * h.keep_days;
+    const dl = S.dl;
+    return `<div class="card" style="margin-bottom:16px"><div class="section-header">${title}<button class="btn btn-ghost btn-sm" id="ph-refresh">🔄</button></div>
+      <div style="display:flex;justify-content:space-between;font-size:13px;margin:4px 0"><b>قاعدة البيانات: ${MB(h.db_bytes)} من ${MB(h.db_limit)} (الخطة المجانية)</b><b style="color:${col}">${pct}%</b></div>
+      <div style="height:12px;background:var(--bg4);border-radius:8px;overflow:hidden"><div style="height:100%;width:${pct}%;background:${col}"></div></div>
+      <div class="stats-row" style="margin-top:12px">
+        <div class="stats-row-item"><div class="val">${fmtNum(h.photos)}</div><div class="lbl">صورة محفوظة (${MB(h.photo_bytes)})</div></div>
+        <div class="stats-row-item"><div class="val" style="color:${h.not_exported ? 'var(--warn)' : 'var(--success)'}">${fmtNum(h.not_exported)}</div><div class="lbl">لسه متحمّلتش (${MB(h.not_exported_bytes)})</div></div>
+        <div class="stats-row-item"><div class="val">${fmtNum(h.deleted)}</div><div class="lbl">صورة اتمسحت بعد ما خلصت مدتها</div></div></div>
+      ${h.waiting ? `<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px 12px;margin:10px 0;font-size:13px">📥 <b>${fmtNum(h.waiting)}</b> صورة عدّت ${h.keep_days} يوم ومستنية تتحمّل قبل ما تتمسح.</div>` : ''}
+      ${h.next_week ? `<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:10px 12px;margin:10px 0;font-size:13px">🗑️ <b>${fmtNum(h.next_week)}</b> صورة هتتمسح خلال الأسبوع الجاي.</div>` : ''}
+      <div style="font-size:12px;color:var(--text2);margin:8px 0 12px">آخر 30 يوم: ${MB(h.last_30_bytes)} صور (حوالي ${MB(perDay)} في اليوم) — مع الحفظ ${h.keep_days} يوم المتوقع يفضل محفوظ حوالي <b>${MB(steady)}</b> صور.</div>
+      <h4 style="margin:10px 0 6px">⏳ الحذف التلقائي</h4>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+        <div class="form-group" style="margin:0"><label>احفظ الصورة بعد ما الطلب / الفاتورة تخلص</label><select id="ph-days">${[14, 30, 60, 90, 180, 365].map((d) => `<option value="${d}"${+h.keep_days === d ? ' selected' : ''}>${d} يوم</option>`).join('')}${[14, 30, 60, 90, 180, 365].includes(+h.keep_days) ? '' : `<option value="${h.keep_days}" selected>${h.keep_days} يوم</option>`}</select></div>
+        <label style="display:flex;gap:6px;align-items:center;font-size:13px;font-weight:700;padding-bottom:10px"><input type="checkbox" id="ph-only" style="width:auto;margin:0"${h.only_exported ? ' checked' : ''}> متمسحش أي صورة غير لما أحمّلها الأول</label>
+        <button class="btn btn-primary btn-sm" id="ph-save" style="margin-bottom:8px">💾 حفظ</button></div>
+      <div style="font-size:12px;color:var(--text3);margin-top:4px">بيتمسح <b>الصورة بس</b> — العميل وطلبه وفاتورته وأختامه بيفضلوا زي ما هم. الطلبات المفتوحة والفواتير اللي لسه متراجعتش مبتتمسحش صورها أبداً.</div>
+      <h4 style="margin:16px 0 6px">📥 تحميل الصور والبيانات (ملف ZIP)</h4>
+      ${dl ? `<div style="background:var(--bg3);border-radius:8px;padding:10px 12px;font-size:13px">⏳ ${esc(dl.msg)}<div style="height:8px;background:var(--bg4);border-radius:6px;overflow:hidden;margin-top:6px"><div style="height:100%;width:${Math.round((dl.done / Math.max(1, dl.total)) * 100)}%;background:var(--brand)"></div></div></div>`
+        : `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+        <button class="btn btn-gold" id="ph-dl-new"${h.not_exported ? '' : ' disabled'}>📥 حمّل الصور الجديدة (${fmtNum(h.not_exported)})</button>
+        <span style="color:var(--text3);font-size:12px;padding-bottom:10px">أو كل الصور من</span>
+        <div class="form-group" style="margin:0"><input type="date" id="ph-from" value="${esc(S.dlFrom)}"></div>
+        <span style="color:var(--text3);font-size:12px;padding-bottom:10px">إلى</span>
+        <div class="form-group" style="margin:0"><input type="date" id="ph-to" value="${esc(S.dlTo)}"></div>
+        <button class="btn btn-ghost" id="ph-dl-range">📥 حمّل</button></div>
+        <div style="font-size:12px;color:var(--text3);margin-top:6px">الملف فيه كل صورة باسم واضح (التاريخ، الفرع، العميل) + شيت Excel ببيانات كل صورة. احفظه على الكمبيوتر أو Google Drive. الملفات الكبيرة بتتقسم لأجزاء (كل جزء 300 صورة).</div>`}
+    </div>`;
+  }
+  const safeName = (t) => String(t || '').replace(/[\\/:*?"<>|\s]+/g, '-').replace(/-+/g, '-').slice(0, 40);
+  async function downloadPhotos(newOnly, from, to) {
+    if (S.dl) return;
+    S.dl = {msg: 'بجهّز القائمة…', done: 0, total: 1}; render();
+    try {
+      await Promise.all([loadScript(JSZIP_LIB), loadScript(XLSX_LIB)]);
+      const {data: list, error} = await sb.rpc('owner_cust_photos_list', {p_from: from || null, p_to: to || null, p_new_only: !!newOnly});
+      if (error) throw error;
+      if (!list || !list.length) { S.dl = null; render(); showToast('مفيش صور في الفترة دي', 'error'); return; }
+      const PART = 300, parts = Math.ceil(list.length / PART), stamp = new Date().toISOString().slice(0, 10);
+      S.dl = {msg: '', done: 0, total: list.length};
+      for (let pi = 0; pi < parts; pi++) {
+        const items = list.slice(pi * PART, (pi + 1) * PART), zip = new JSZip(), rows = [];
+        for (const kind of ['order', 'receipt']) {
+          const mine = items.filter((x) => x.kind === kind);
+          for (let i = 0; i < mine.length; i += 20) {
+            const chunk = mine.slice(i, i + 20);
+            S.dl.msg = `بحمّل الصور… ${S.dl.done} من ${S.dl.total}${parts > 1 ? ` (جزء ${pi + 1} من ${parts})` : ''}`; render();
+            const {data: imgs, error: e2} = await sb.rpc('owner_cust_photos_get', {p_kind: kind, p_ids: chunk.map((x) => x.id)});
+            if (e2) throw e2;
+            const by = {}; (imgs || []).forEach((g) => { by[g.id] = g.image; });
+            chunk.forEach((x) => {
+              const img = by[x.id], day = String(x.created_at).slice(0, 10), m = /^data:image\/(jpeg|png|webp);base64,(.*)$/.exec(img || '');
+              const file = `${kind === 'order' ? 'روشتات-وطلبات' : 'فواتير-الأختام'}/${day}_${safeName(branchName(x.branch))}_${kind === 'order' ? 'طلب' : 'فاتورة'}-${x.id}_${safeName(x.name)}.${m && m[1] === 'png' ? 'png' : m && m[1] === 'webp' ? 'webp' : 'jpg'}`;
+              if (m) zip.file(file, m[2], {base64: true});
+              rows.push({'النوع': kind === 'order' ? 'طلب / روشتة' : 'فاتورة ختم', 'رقم': x.id, 'التاريخ': day, 'الفرع': branchName(x.branch), 'العميل': x.name || '', 'الموبايل': x.phone || '',
+                'نوع الطلب': kind === 'order' ? (KIND[x.detail_kind] || x.detail_kind || '') : '', 'التفاصيل / ملاحظة': x.details || '', 'رقم الفاتورة': x.receipt_no || '', 'المبلغ': x.amount != null ? +x.amount : '',
+                'الحالة': kind === 'order' ? ((STATUS[x.status] || [x.status])[0]) : ({pending: 'في انتظار المراجعة', approved: 'اتقبلت ✓', rejected: 'اترفضت', removed: 'اتشال الختم'}[x.status] || x.status), 'اسم الملف': m ? file : '(الصورة مش موجودة)'});
+            });
+            S.dl.done += chunk.length;
+          }
+        }
+        const wb = XLSX.utils.book_new(); wb.Workbook = {Views: [{RTL: true}]};
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'الصور');
+        zip.file('بيانات-الصور.xlsx', XLSX.write(wb, {type: 'array', bookType: 'xlsx'}));
+        S.dl.msg = 'بجهّز ملف الـ ZIP…'; render();
+        const blob = await zip.generateAsync({type: 'blob'});
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+        a.download = `elkareem-customer-photos-${stamp}${parts > 1 ? `-part${pi + 1}` : ''}.zip`; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        // these photos are now saved on this device: they may be deleted when their time comes
+        for (const kind of ['order', 'receipt']) {
+          const ids = items.filter((x) => x.kind === kind).map((x) => x.id);
+          for (let i = 0; i < ids.length; i += 500) { const {error: e3} = await sb.rpc('owner_cust_photos_mark', {p_kind: kind, p_ids: ids.slice(i, i + 500)}); if (e3) throw e3; }
+        }
+      }
+      S.dl = null; showToast(`تم تحميل ${fmtNum(list.length)} صورة ✓ — احفظ الملف في مكان آمن`); loadPhotos(true);
+    } catch (e) { S.dl = null; render(); showToast(errText(e), 'error'); }
+  }
+
   function settingsCard() {
     if (state.user.role !== 'owner') return '';
     const link = new URL('customer.html', location.href).href;
@@ -229,7 +331,7 @@ const CUST = (() => {
       : !rows ? loadingHTML : !rows.length ? '<div class="card" style="text-align:center;color:var(--text3);padding:30px">لا توجد طلبات من العملاء</div>'
       : rows.map(orderCard).join('');
     const z = S.zoom && (rows || []).find((o) => o.id === S.zoom);
-    return `${settingsCard()}${toolsCard()}${receiptsCard()}
+    return `${photosCard()}${settingsCard()}${toolsCard()}${receiptsCard()}
       <div class="section-header"><h3>🛍️ طلبات العملاء — ${esc(branchName(state.branch))}</h3><button class="btn btn-ghost btn-sm" id="cust-refresh">🔄 تحديث</button></div>
       ${list}
       ${S.rzoom && S.rimg[S.rzoom] ? `<div id="cust-zoom" data-r="1" style="position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:600;display:flex;align-items:center;justify-content:center;cursor:zoom-out"><img src="${safeImg(S.rimg[S.rzoom])}" style="max-width:95vw;max-height:92vh;border-radius:8px"></div>` : ''}
@@ -256,7 +358,7 @@ const CUST = (() => {
     document.querySelectorAll('[data-cust-img]').forEach((b) => b.onclick = async () => {
       b.disabled = true; b.textContent = '⏳ …';
       const {data, error} = await sb.rpc('staff_cust_order_image', {p_id: +b.dataset.custImg});
-      if (error || !data) { b.disabled = false; b.textContent = '📄 عرض صورة الروشتة'; showToast(error ? errText(error) : 'لا توجد صورة', 'error'); return; }
+      if (error || !data) { b.disabled = false; b.textContent = '📄 عرض صورة الروشتة'; showToast(error ? errText(error) : '🗑️ الصورة اتمسحت تلقائياً بعد مدة الحفظ (موجودة في ملف التحميل عند المالك)', 'error'); return; }
       S.img[b.dataset.custImg] = data; render();
     });
     $('cust-zoom')?.addEventListener('click', () => { S.zoom = null; S.rzoom = null; render(); });
@@ -275,7 +377,7 @@ const CUST = (() => {
     document.querySelectorAll('[data-cust-rimg]').forEach((b) => b.onclick = async () => {
       b.disabled = true; b.textContent = '⏳ …';
       const {data, error} = await sb.rpc('staff_cust_receipt_image', {p_id: +b.dataset.custRimg});
-      if (error || !data) { b.disabled = false; b.textContent = '📄 صورة الفاتورة'; showToast(error ? errText(error) : 'لا توجد صورة', 'error'); return; }
+      if (error || !data) { b.disabled = false; b.textContent = '📄 صورة الفاتورة'; showToast(error ? errText(error) : '🗑️ الصورة اتمسحت تلقائياً بعد مدة الحفظ (موجودة في ملف التحميل عند المالك)', 'error'); return; }
       S.rimg[b.dataset.custRimg] = data; render();
     });
     document.querySelectorAll('[data-cust-rok]').forEach((b) => b.onclick = async () => {
@@ -355,6 +457,18 @@ const CUST = (() => {
     if (qrBox && typeof qrcode === 'function') {
       try { const q = qrcode(0, 'M'); q.addData(new URL('customer.html', location.href).href); q.make(); qrBox.innerHTML = q.createSvgTag({cellSize: 4, margin: 2}) + '<div style="font-size:11px;color:var(--text3)">اطبع هذا الكود وضعه على الكاشير</div>'; } catch {}
     }
+    $('ph-refresh')?.addEventListener('click', () => loadPhotos(true));
+    $('ph-save')?.addEventListener('click', async () => {
+      const {error} = await sb.rpc('owner_cust_photos_settings', {p_keep_days: +$('ph-days').value, p_only_exported: $('ph-only').checked});
+      if (error) return showToast(errText(error), 'error');
+      showToast($('ph-only').checked ? 'تم ✓ — مفيش صورة هتتمسح غير بعد ما تتحمّل' : '⚠️ تم — الصور هتتمسح بعد المدة حتى لو متحمّلتش'); loadPhotos(true);
+    });
+    $('ph-dl-new')?.addEventListener('click', () => downloadPhotos(true));
+    $('ph-dl-range')?.addEventListener('click', () => {
+      S.dlFrom = $('ph-from').value; S.dlTo = $('ph-to').value;
+      if (!S.dlFrom || !S.dlTo || S.dlFrom > S.dlTo) return showToast('اختار «من» و«إلى»', 'error');
+      downloadPhotos(false, S.dlFrom, S.dlTo);
+    });
     $('cust-settings-save')?.addEventListener('click', () => {
       const bad = [], badH = [];
       branches.forEach((b) => {
