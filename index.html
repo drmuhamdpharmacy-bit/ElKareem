@@ -684,19 +684,24 @@ function kpiBreakdown(empId,mk){
   };
   // a mark set by hand: this branch's first, else the one set in another branch
   const ed={};[...raws].reverse().forEach(r=>Object.assign(ed,r.ed));
-  const parts=KPI_PARTS.map(({k,l})=>{const[as,why]=auto[k],e=ed[k]&&isFinite(+ed[k].score)?ed[k]:null,sc=e?Math.min(100,Math.max(0,+e.score)):as,wt=+w[k]||0;
-    return{k,l,w:wt,auto:Math.round(as),s:Math.round(sc),why,pts:Math.round(sc*wt/100*10)/10,edit:e?{score:+e.score,note:e.note||'',by:e.by||'',at:e.at||''}:null}});
-  return{parts,multi,branches:bs,score:Math.min(100,Math.max(0,Math.round(parts.reduce((t,p)=>t+p.s*p.w/100,0))))};
+  // 🎯 an employee who does not take tasks (none this month or in the 2 months before, in any of his branches,
+  // and no mark set by hand) is not judged on tasks: that part is left out and its weight is shared by the others
+  const noTasks=!ed.missions&&!bs.some(b=>withBranch(b,()=>prevMonthKeys(mk,3).some(k=>(missions[k]||[]).some(m=>m.empId===empId))));
+  const totW=KPI_PARTS.reduce((t,{k})=>t+(+w[k]||0),0),misW=+w.missions||0,scale=noTasks&&totW-misW>0?totW/(totW-misW):1;
+  if(noTasks)auto.missions=[auto.missions[0],'لا يأخذ مهام — غير محسوب (وزنه اتوزّع على باقي الأجزاء)'];
+  const parts=KPI_PARTS.map(({k,l})=>{const[as,why]=auto[k],e=ed[k]&&isFinite(+ed[k].score)?ed[k]:null,sc=e?Math.min(100,Math.max(0,+e.score)):as,off=noTasks&&k==='missions',wt=off?0:Math.round((+w[k]||0)*scale*10)/10;
+    return{k,l,w:wt,auto:Math.round(as),s:Math.round(sc),why,pts:Math.round(sc*wt/100*10)/10,edit:e?{score:+e.score,note:e.note||'',by:e.by||'',at:e.at||''}:null,...(off?{off:true}:{})}});
+  return{parts,multi,branches:bs,noTasks,score:Math.min(100,Math.max(0,Math.round(parts.reduce((t,p)=>t+(p.off?0:p.s*(+w[p.k]||0)*scale/100),0))))};
 }
 function getKPI(empId,mk){return kpiBreakdown(empId,mk).score}
 function kpiPartsTable(parts,canEdit){
   return`<div class="table-wrap"><table><thead><tr><th>الجزء</th><th>الوزن</th><th>الدرجة /100</th><th>النقاط</th><th>على أي أساس</th>${canEdit?'<th>تعديل المالك</th>':''}</tr></thead><tbody>${parts.map(p=>`<tr>
-    <td style="font-weight:700;white-space:nowrap">${esc(p.l)}</td><td>${p.w}%</td>
-    <td style="font-weight:800;color:${kpiColor(p.s)}">${p.s}${p.edit?` <span class="badge badge-gold" title="${esc(`${p.edit.note} — ${p.edit.by}`)}">✏️ معدّلة</span><div style="font-size:11px;color:var(--text3);font-weight:500">التلقائي: ${p.auto}</div>`:''}</td>
+    <td style="font-weight:700;white-space:nowrap">${esc(p.l)}</td><td>${p.off?'—':p.w+'%'}</td>
+    <td style="font-weight:800;color:${p.off?'var(--text3)':kpiColor(p.s)}">${p.off?'—':p.s}${p.edit?` <span class="badge badge-gold" title="${esc(`${p.edit.note} — ${p.edit.by}`)}">✏️ معدّلة</span><div style="font-size:11px;color:var(--text3);font-weight:500">التلقائي: ${p.auto}</div>`:''}</td>
     <td style="font-weight:700">${(+p.pts).toFixed(1)}</td>
     <td style="font-size:12px;color:var(--text2)">${esc(p.why)}${p.edit&&p.edit.note?`<div style="color:var(--gold2);margin-top:3px">✏️ ${esc(p.edit.note)}${p.edit.by?' — '+esc(p.edit.by):''}</div>`:''}</td>
     ${canEdit?`<td style="white-space:nowrap"><button class="btn btn-ghost btn-xs" data-kpi-edit="${p.k}">✏️ تعديل</button>${p.edit?` <button class="btn btn-ghost btn-xs" style="color:var(--danger)" data-kpi-reset="${p.k}">↩︎ تلقائي</button>`:''}</td>`:''}</tr>`).join('')}
-    <tr style="background:var(--bg3)"><td style="font-weight:800">المجموع</td><td>${parts.reduce((t,p)=>t+p.w,0)}%</td><td></td><td style="font-weight:800">${parts.reduce((t,p)=>t+p.pts,0).toFixed(1)}</td><td colspan="${canEdit?2:1}" style="font-size:12px;color:var(--text2)">الدرجة النهائية = مجموع النقاط مقرّباً</td></tr></tbody></table></div>`;
+    <tr style="background:var(--bg3)"><td style="font-weight:800">المجموع</td><td>${Math.round(parts.reduce((t,p)=>t+p.w,0))}%</td><td></td><td style="font-weight:800">${parts.reduce((t,p)=>t+p.pts,0).toFixed(1)}</td><td colspan="${canEdit?2:1}" style="font-size:12px;color:var(--text2)">الدرجة النهائية = مجموع النقاط مقرّباً</td></tr></tbody></table></div>`;
 }
 
 // ══════════════════════════════════════════════
@@ -887,7 +892,7 @@ function empMonthStats(emp,mk){
   const bd=kpiBreakdown(emp.id,mk),md=getMonthData(mk),commData=calcCommission(md.sales||0,mk),hrs=(md.hours||{})[emp.id]||0,sal=calcSalary(emp,hrs);
   const comm=emp.commPct>0&&countsInBranch(emp,mk)?commData.pool*(emp.commPct/100):0,{total:bt}=getEmpBonuses(emp.id,mk),{total:pt}=getEmpPenalties(emp.id,mk);
   const a=autoAtt(emp.id,mk),fp=forgotPenalty(emp,a,branchCfg(),isWaived(emp.id,mk)),lp=latePenalty(emp,a,branchCfg(),isWaived(emp.id,mk)),w=getEmpWithdrawals(emp.id,mk),wd=w.total;
-  return{inBranch:countsInBranch(emp,mk),hrs,sal,comm,bt,pt,wd,wdList:w.list.map(x=>({date:x.date,type:x.type,amount:+x.amount,note:x.note||''})),ptManual:pt-fp.amount-lp.amount,forgotWaived:isWaived(emp.id,mk),ptDays:dayPen(emp.id,mk).days,ptDayAmt:dayPen(emp.id,mk).amt,net:sal+comm+bt-pt-wd,kpi:bd.score,kpiBranches:bd.branches,kpiParts:bd.parts.map(({k,l,w,s,auto,why,pts,edit})=>({k,l,w,s,auto,why,pts,edit:edit?{note:edit.note}:null})),att:getAttData(emp.id,mk),empSales:(md.empSales||{})[emp.id]||0,salesPct:salesShare(md,emp.id),commOff:!!commData.off,lateExcused:excusesOf(emp.id,mk).map(x=>({date:x.date,note:x.note||''})),lateWaived:lateWaivedOf(emp.id,mk).map(x=>({date:x.date})),lateFree:lateFreeOf(mk).map(x=>({date:x.date,note:x.note||''})),badges:empBadges(emp.id,mk).map(x=>{const b=badgeOf(x);return{k:b.k,icon:b.icon,name:b.name,desc:b.desc,note:x.note||''}}),commRate:commData.rate,auto:!!a,forgotPen:fp,forgotWaived:fp.waived};
+  return{inBranch:countsInBranch(emp,mk),hrs,sal,comm,bt,pt,wd,wdList:w.list.map(x=>({date:x.date,type:x.type,amount:+x.amount,note:x.note||''})),ptManual:pt-fp.amount-lp.amount,forgotWaived:isWaived(emp.id,mk),ptDays:dayPen(emp.id,mk).days,ptDayAmt:dayPen(emp.id,mk).amt,net:sal+comm+bt-pt-wd,kpi:bd.score,kpiBranches:bd.branches,kpiParts:bd.parts.map(({k,l,w,s,auto,why,pts,edit,off})=>({k,l,w,s,auto,why,pts,edit:edit?{note:edit.note}:null,...(off?{off:true}:{})})),att:getAttData(emp.id,mk),empSales:(md.empSales||{})[emp.id]||0,salesPct:salesShare(md,emp.id),commOff:!!commData.off,lateExcused:excusesOf(emp.id,mk).map(x=>({date:x.date,note:x.note||''})),lateWaived:lateWaivedOf(emp.id,mk).map(x=>({date:x.date})),lateFree:lateFreeOf(mk).map(x=>({date:x.date,note:x.note||''})),badges:empBadges(emp.id,mk).map(x=>{const b=badgeOf(x);return{k:b.k,icon:b.icon,name:b.name,desc:b.desc,note:x.note||''}}),commRate:commData.rate,auto:!!a,forgotPen:fp,forgotWaived:fp.waived};
 }
 // employee's share of the branch's total sales for the month (0 when the employee has no sales entered)
 function salesShare(md,empId){const es=(md.empSales||{})[empId]||0,tot=+md.sales||0;return es>0&&tot>0?Math.round(es/tot*1000)/10:0}
