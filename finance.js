@@ -98,7 +98,8 @@ const FIN = (() => {
       const months = [];
       for (let m = 1; m <= 12; m++) {
         const mk = `${year}-${m - 1}`, md = getMonthData(mk);
-        const x = {month: m, sales: +md.sales || null, gp: +md.gp || null, np: +md.np || null, payroll: null};
+        const man = typeof manualProfit === 'function' ? manualProfit(appB, mk) : null;
+        const x = {month: m, sales: +md.sales || null, gp: man ? man.gp || null : null, np: man ? man.np || null : null, payroll: null};
         const started = year < now.y || (year === now.y && m <= now.m);
         if (fromMonth && m >= fromMonth && started) {
           const pr = payrollRows(mk);
@@ -112,12 +113,12 @@ const FIN = (() => {
     });
   }
 
-  async function loadData() {
+  async function loadData(forYear) {
     const Eng = await ensureEngine();
     const [settings] = await rows('fin_settings');
     if (!settings) return {empty: true};
     const years = await rows('fin_years', q => q.order('year', {ascending: false}));
-    const Y = S.year && years.some(y => y.year === S.year) ? S.year : settings.current_year;
+    const Y = forYear || (S.year && years.some(y => y.year === S.year) ? S.year : settings.current_year);
     const fy = years.find(y => y.year === Y);
     if (!fy) return {empty: true};
     const [cats, acats, reasons, branchesRows, bsettings] = await Promise.all([
@@ -202,7 +203,43 @@ const FIN = (() => {
     }
     return null;
   }
-  function invalidate() { S.data = null; }
+  function invalidate() { S.data = null; figsStale(); }
+
+  // ---------------------------------------------------------------- figures for the rest of the app — owners only
+  // «الإدخال الشهري», the dashboard and the insights take net sales / gross profit / net profit of each month
+  // from the finance books (same calculation as the branch P&L, salaries from «كشف الرواتب» included).
+  // figures(appBranch, 'YYYY-M') → {sales, gp, np} | null (no finance data for that month) | undefined (still loading)
+  const FG = {};
+  function figsStale() { Object.values(FG).forEach(c => { c.stale = true; }); }
+  function loadFigs(year) {
+    const c = FG[year] || (FG[year] = {v: undefined});
+    c.stale = false;
+    c.p = loadData(year).then(d => {
+      if (!d || d.empty || !d.result) return {};
+      const out = {}, opRes = d.fy.bottom_line === 'operating_result';
+      for (const b of d.result.branches) {
+        const appB = d.branchesRows.find(x => x.id === b.branchId)?.app_branch;
+        if (!appB) continue;
+        const m = out[appB] = {};
+        for (let i = 0; i < 12; i++) {
+          if (b.series.HAS_SALES[i].isZero()) continue;
+          m[i + 1] = {sales: b.series.NET_SALES[i].toNumber(), gp: b.series.GP[i].toNumber(), np: b.series[opRes ? 'OP_RESULT' : 'NET_RESULT'][i].toNumber()};
+        }
+      }
+      return out;
+    }).catch(e => { console.warn('FIN figures', e); return {}; }).then(v => {
+      c.v = v; c.p = null;
+      const a = document.activeElement;
+      if (['monthly', 'dashboard', 'insights'].includes(state.page) && !(a && /INPUT|TEXTAREA|SELECT/.test(a.tagName))) render();
+    });
+  }
+  function figures(appB, mk, load) {
+    if (!canUse() || !appB || !mk) return null;
+    const [y, m0] = String(mk).split('-').map(Number), c = FG[y];
+    if (load && !c?.p && (!c || c.stale)) loadFigs(y);
+    const v = FG[y]?.v;
+    return v === undefined ? undefined : (v[appB]?.[m0 + 1] || null);
+  }
   function refresh(msg) { invalidate(); state.modal = null; S.preview = null; render(); if (msg) showToast(msg); }
 
   function errText(e) {
@@ -1120,8 +1157,8 @@ const FIN = (() => {
   }
 
   // ---------------------------------------------------------------- lifecycle
-  function onLogin() { S.data = null; S.error = null; S.rm = null; S.year = null; S.branch = null; if (canUse()) ensureEngine().catch(() => {}); }
-  function reset() { S.data = null; S.error = null; S.preview = null; S.pkg = null; S.ledgers = {}; S.filters = {}; }
+  function onLogin() { Object.keys(FG).forEach(k => delete FG[k]); S.data = null; S.error = null; S.rm = null; S.year = null; S.branch = null; if (canUse()) ensureEngine().catch(() => {}); }
+  function reset() { Object.keys(FG).forEach(k => delete FG[k]); S.data = null; S.error = null; S.preview = null; S.pkg = null; S.ledgers = {}; S.filters = {}; }
 
   // ---------------------------------------------------------------- styles (scoped under .fin)
   const STYLE = `<style id="fin-style">
@@ -1162,5 +1199,5 @@ const FIN = (() => {
   </style>`;
   const withStyle = html => { if (!document.getElementById('fin-style')) document.head.insertAdjacentHTML('beforeend', STYLE); return html; };
 
-  return {nav, label, renderPage, modal, bind, onLogin, reset, _S: S};
+  return {nav, label, renderPage, modal, bind, onLogin, reset, figures, figsStale, _S: S};
 })();

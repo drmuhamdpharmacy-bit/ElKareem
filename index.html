@@ -477,9 +477,38 @@ const payRangeHTML=()=>`<span style="font-size:12px;color:var(--text3);font-weig
 // Hours: employees who check in with the QR code get their hours calculated automatically;
 // the manual number is only used for employees/months without check-ins.
 function getMonthData(mk=monthKey()){
-  const d=monthlyData[mk]||{},hours={...(d.hours||{})},rows=attRowsFor(state.branch,mk);
+  const d=monthlyData[mk]||{},hours={...(d.hours||{})},rows=attRowsFor(state.branch,mk),p=profitOf(mk);
   if(rows){const by={};rows.forEach(r=>{by[r.emp_id]=(by[r.emp_id]||0)+(r.minutes||0)});Object.entries(by).forEach(([id,m])=>{hours[id]=Math.round(m/60*100)/100})}
-  return{sales:0,gp:0,np:0,...d,hours,empSales:d.empSales||{}};
+  return{sales:0,...d,gp:p.gp,np:p.np,hours,empSales:d.empSales||{}};
+}
+// 💹 Gross / net profit — OWNERS ONLY. They are kept in owner_month_figures (only owners can read it),
+// never in '<branch>/monthly_data', which supervisors read. When the finance books have the month, the
+// numbers come from there automatically (same P&L, salaries from «كشف الرواتب»); otherwise they are typed by hand.
+let ownerFigs=null; // {'b1|2026-10':{gp,np}}; null = not loaded / table not created yet (then old monthly_data values)
+async function loadOwnerFigs(){
+  ownerFigs=null;if(!isOwner())return;
+  const{data,error}=await sb.from('owner_month_figures').select('branch,mk,gp,np');
+  if(error){console.warn('owner figures',error.message);return}
+  ownerFigs={};(data||[]).forEach(r=>{ownerFigs[r.branch+'|'+r.mk]={gp:+r.gp||0,np:+r.np||0}});
+}
+function manualProfit(b,mk){
+  if(!isOwner())return null;
+  if(ownerFigs)return ownerFigs[b+'|'+mk]||null;
+  const d=withBranch(b,()=>monthlyData[mk]);return d&&(d.gp||d.np)?{gp:+d.gp||0,np:+d.np||0}:null;
+}
+const FIG_PAGES=['monthly','dashboard','insights'];
+function profitOf(mk=monthKey(),b=state.branch){
+  if(!isOwner())return{gp:0,np:0,src:null};
+  const f=FIN.figures(b,mk,FIG_PAGES.includes(state.page)),man=manualProfit(b,mk);
+  if(f)return{gp:f.gp,np:f.np,finSales:f.sales,src:'fin',man};
+  return{gp:man?.gp||0,np:man?.np||0,src:man?'manual':null,loading:f===undefined};
+}
+async function saveManualProfit(b,mk,gp,np){
+  if(ownerFigs){
+    const{error}=await sb.from('owner_month_figures').upsert({branch:b,mk,gp,np,updated_at:new Date().toISOString()});
+    if(error)throw error;ownerFigs[b+'|'+mk]={gp,np};return;
+  }
+  const d=monthlyData[mk]||(monthlyData[mk]={sales:0,hours:{},empSales:{}});d.gp=gp;d.np=np; // before supabase-owner-figures.sql is run
 }
 // ══ AUTOMATIC ATTENDANCE (from QR check-ins) ══
 let attDays={};   // {'b1|2026':[{emp_id,day,first_in,last_out,minutes,forgot,fixed,open,forgot_in}]}
@@ -825,6 +854,7 @@ async function doSave(){
       const{error}=await sb.from('app_store').upsert(rows.map(r=>({id:r.id,data:JSON.parse(r.s),updated_at:now})));
       if(error)throw error;
       rows.forEach(r=>{if(r.id==='branches')_branchesSynced=r.s;else _synced[r.id]=r.s});
+      if(isOwner())FIN.figsStale(); // payroll / sales changed → net profit from the finance books is recalculated
     }
     await publishEmpViews();
     BALLS.afterSave(); // 🎱 recount streaks / balls
@@ -995,7 +1025,7 @@ async function afterLogin(session){
   state.user=profileToUser(p);
   resetData();
   if(isStaff()){
-    await loadStaffData();await loadUsers();await loadViewCache();
+    await loadStaffData();await loadUsers();await loadViewCache();await loadOwnerFigs();
     state.supBranches=null;if(state.user.role==='senior'&&state.user.empId)sb.rpc('my_branches').then(({data})=>{if(Array.isArray(data)&&data.length>1){state.supBranches=data;render()}}).catch(()=>{});
     await ensureAtt();
     await BALLS.loadStaff(); // 🎱 approved balls feed the payslips
@@ -1031,7 +1061,7 @@ async function doLogout(){
   await sb.auth.signOut();
   logoutLocal();
 }
-function logoutLocal(){_myBranches=null;kioskActor=null;kioskPresent=null;state.kioskMode=null;clearTimeout(_kioskIdle);CUST.reset();CRM.reset();FIN.reset();NOTIF.reset();stopKiosk();document.querySelectorAll('.toast').forEach(t=>t.remove());state.loggedIn=false;state.user=null;state.myPerfEmpId=null;state.modal=null;resetData();render()}
+function logoutLocal(){_myBranches=null;ownerFigs=null;kioskActor=null;kioskPresent=null;state.kioskMode=null;clearTimeout(_kioskIdle);CUST.reset();CRM.reset();FIN.reset();NOTIF.reset();stopKiosk();document.querySelectorAll('.toast').forEach(t=>t.remove());state.loggedIn=false;state.user=null;state.myPerfEmpId=null;state.modal=null;resetData();render()}
 
 // ══════════════════════════════════════════════
 //  NOTIFICATIONS
@@ -1300,7 +1330,7 @@ function renderDashboard(){
       </div>
       ${(()=>{const q=monthToQuarter(state.month),qt2=quarterTarget(q),qs=quarterSalesSoFar(),qp=qt2>0?Math.min(100,qs/qt2*100):0;return`<div style="margin-bottom:16px;padding:16px;background:var(--bg3);border-radius:10px"><div style="display:flex;justify-content:space-between;margin-bottom:8px"><span style="font-size:12px;color:var(--text2)">هدف الربع ${q} ${state.year}${isAutoQuarterTarget(q)?' (تلقائي)':''}</span><span style="font-size:12px;font-weight:700;color:var(--brand)">${qp.toFixed(1)}%</span></div><div class="progress-bar" style="height:10px"><div class="progress-fill" style="width:${qp}%"></div></div><div style="display:flex;justify-content:space-between;margin-top:8px;font-size:11px;color:var(--text3)"><span>${fmtNum(qs)} ج.م حتى الآن</span><span>${fmtNum(qt2)} ج.م</span></div></div>`})()}
       <div class="grid-2" style="gap:10px">
-        ${[{l:'هدف الشهر',v:fmtNum(target)+' ج.م',c:'var(--text)'},{l:'المبيعات الحالية',v:fmtNum(md.sales||0)+' ج.م',c:'var(--gold2)'},{l:'إجمالي الربح',v:fmtNum(md.gp||0)+' ج.م',c:'var(--success)'},{l:'صافي الربح',v:fmtNum(md.np||0)+' ج.م',c:(md.np||0)>0?'var(--success)':'var(--danger)'}].map(t=>`<div class="card-sm" style="text-align:center"><div style="font-size:10px;color:var(--text3);margin-bottom:4px">${t.l}</div><div style="font-size:14px;font-weight:800;color:${t.c}">${t.v}</div></div>`).join('')}
+        ${[{l:'هدف الشهر',v:fmtNum(target)+' ج.م',c:'var(--text)'},{l:'المبيعات الحالية',v:fmtNum(md.sales||0)+' ج.م',c:'var(--gold2)'},...(isOwner()?[{l:'إجمالي الربح'+(profitOf().src==='fin'?' 🔗':''),v:fmtNum(md.gp||0)+' ج.م',c:'var(--success)'},{l:'صافي الربح'+(profitOf().src==='fin'?' 🔗':''),v:fmtNum(md.np||0)+' ج.م',c:(md.np||0)>0?'var(--success)':'var(--danger)'}]:[])].map(t=>`<div class="card-sm" style="text-align:center"><div style="font-size:10px;color:var(--text3);margin-bottom:4px">${t.l}</div><div style="font-size:14px;font-weight:800;color:${t.c}">${t.v}</div></div>`).join('')}
       </div>
     </div>
   </div>
@@ -1310,10 +1340,19 @@ function renderDashboard(){
   </div>`;
 }
 
+function monthlyFiguresHTML(md){
+  const sales=`<div class="form-group"><label>المبيعات الإجمالية (ج.م)</label><input type="number" id="inp-sales" value="${md.sales||0}">`;
+  if(!isOwner())return`<div class="grid-3">${sales}</div></div>`;
+  const p=profitOf(),fin=p.src==='fin',hint=t=>`<div style="font-size:11px;color:var(--text3);margin-top:5px">${t}</div>`;
+  const salesHint=p.finSales!=null?hint(`🔗 صافي المبيعات في المالية: <b>${fmtNum(p.finSales)}</b> ج.م${Math.abs(p.finSales-(+md.sales||0))>0.5?` <button class="btn btn-ghost btn-xs" id="use-fin-sales" data-v="${Math.round(p.finSales*100)/100}">استخدمه</button>`:' ✓'}`):'';
+  const box=(id,label,v)=>`<div class="form-group"><label>${label}${fin?' 🔗':''}</label><input type="number" id="${id}" value="${fin?Math.round(v*100)/100:v||0}"${fin?' disabled style="background:var(--bg3);font-weight:700"':''}>${fin?hint('🔗 من «المالية» — يتحدث تلقائيًا مع المصروفات والمرتبات'):hint(p.loading?'⏳ جاري جلب الأرقام من «المالية»…':'لا توجد أرقام لهذا الشهر في «المالية» — اكتبه يدويًا')}</div>`;
+  return`<div class="grid-3">${sales}${salesHint}</div>${box('inp-gp','إجمالي الربح / GP',md.gp)}${box('inp-np','صافي الربح / NP',md.np)}</div>
+    <div style="font-size:11px;color:var(--text3);margin-top:8px">🔒 الأرباح تظهر للمالك فقط. المبيعات يمكنك تعديلها في أي وقت (تُستخدم للعمولة والأهداف).</div>`;
+}
 function renderMonthly(){
   const md=getMonthData();
   return`<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>📅 بيانات الفرع — ${MONTHS_AR[state.month]} ${state.year}</h3><button class="btn btn-primary" id="save-monthly-btn">💾 حفظ</button></div>
-    <div class="grid-3"><div class="form-group"><label>المبيعات الإجمالية (ج.م)</label><input type="number" id="inp-sales" value="${md.sales||0}"></div><div class="form-group"><label>إجمالي الربح / GP</label><input type="number" id="inp-gp" value="${md.gp||0}"></div><div class="form-group"><label>صافي الربح / NP</label><input type="number" id="inp-np" value="${md.np||0}"></div></div></div>
+    ${monthlyFiguresHTML(md)}</div>
   <div class="card" style="margin-bottom:16px"><div class="section-header"><h3>⏱️ ساعات العمل الفعلية</h3><button class="btn btn-success" id="save-hours-btn">💾 حفظ الساعات</button></div>
     <div class="table-wrap"><table><thead><tr><th>الموظف</th><th>الوردية</th><th>الساعات الفعلية <span style="font-weight:400">(تلقائي لمن يسجل بالكود)</span></th>${isOwner()?"<th>الراتب المحسوب</th>":""}</tr></thead>
     <tbody>${employees.map(e=>{const hrs=md.hours[e.id]||0,au=!!autoAtt(e.id,monthKey());return`<tr><td style="font-weight:700">${e.name}</td><td><span class="badge badge-blue">${e.shift}</span></td><td><input type="number" class="hours-inp" data-id="${e.id}" value="${hrs}" style="width:100px" step="0.01"${au?' disabled title="محسوبة تلقائياً من الحضور"':''}>${au?' <span class="badge badge-green">⏱️ تلقائي</span>':''}</td>${isOwner()?`<td style="color:var(--gold2);font-weight:700">${fmtNum(calcSalary(e,hrs),2)} ج.م</td>`:''}</tr>`}).join('')}</tbody></table></div></div>
@@ -2651,10 +2690,11 @@ function bindEvents(){
   document.getElementById('save-monthly-btn')?.addEventListener('click',()=>{
     if(!monthlyData[monthKey()])monthlyData[monthKey()]={sales:0,gp:0,np:0,hours:{},empSales:{}};
     monthlyData[monthKey()].sales=+document.getElementById('inp-sales').value||0;
-    monthlyData[monthKey()].gp=+document.getElementById('inp-gp').value||0;
-    monthlyData[monthKey()].np=+document.getElementById('inp-np').value||0;
-    saveAll();showToast('تم حفظ بيانات الفرع ✓');
+    const gpI=document.getElementById('inp-gp'),npI=document.getElementById('inp-np');
+    const man=isOwner()&&gpI&&!gpI.disabled?saveManualProfit(state.branch,monthKey(),+gpI.value||0,+npI.value||0):null;
+    Promise.resolve(man).then(()=>saveAll()).then(()=>{render();showToast('تم حفظ بيانات الفرع ✓')}).catch(e=>showToast('تعذّر حفظ الأرباح: '+(e.message||e),'error'));
   });
+  document.getElementById('use-fin-sales')?.addEventListener('click',e=>{document.getElementById('inp-sales').value=e.target.dataset.v;showToast('اضغط 💾 حفظ لتثبيت المبيعات')});
   document.getElementById('save-hours-btn')?.addEventListener('click',()=>{
     if(!monthlyData[monthKey()])monthlyData[monthKey()]={sales:0,gp:0,np:0,hours:{},empSales:{}};
     document.querySelectorAll('.hours-inp:not([disabled])').forEach(inp=>{monthlyData[monthKey()].hours[inp.dataset.id]=+inp.value||0});
