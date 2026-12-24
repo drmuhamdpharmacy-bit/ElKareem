@@ -56,7 +56,7 @@ export function branchChecks(r: BranchResult, reasons: string[]): CheckResult[] 
       ...p.lines.filter((l) => known.has(l.line.employee)).map((l) => l.netPay),
       ...p.owners.filter((o) => known.has(o.line.name)).map((o) => o.amount),
       // Months linked to the app: its employee list is the source of truth.
-      ...p.appLines.map((l) => D(l.net)),
+      ...p.appLines.map((l) => D(l.net).plus(D(l.withdrawals))), // cost = before withdrawals
     ]),
   );
   const payrollSheets = sum(r.payroll.map((p) => p.totals.payroll));

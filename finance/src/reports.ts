@@ -476,7 +476,7 @@ export function payrollSummaryTable(b: BranchResult): ReportTable {
   const per = (name: string) =>
     b.payroll.map((p) => sum([
       ...p.lines.filter((l) => l.line.employee === name).map((l) => l.netPay),
-      ...p.appLines.filter((l) => l.employee === name).map((l) => D(l.net)),
+      ...p.appLines.filter((l) => l.employee === name).map((l) => D(l.net).plus(D(l.withdrawals))), // cost: before withdrawals
       ...p.owners.filter((o) => o.line.name === name).map((o) => o.amount),
     ]));
   const pick = (f: (p: PayrollMonthResult) => Decimal) => b.payroll.map(f);
@@ -485,13 +485,15 @@ export function payrollSummaryTable(b: BranchResult): ReportTable {
   const sheet = pick((p) => p.totals.payroll);
   const legacy = b.legacySalaries;
   rows.push(
-    seriesRow('إجمالي كشف المرتبات (الصافي المدفوع)', 'Payroll total (net paid)', sheet, R, 'total'),
+    seriesRow('إجمالي المرتبات (التكلفة)', 'Payroll total (cost)', sheet, R, 'total'),
     seriesRow('منها: المرتب بالساعات', 'of which: salary by hours', pick((p) => p.totals.salaryByHours), R, 'subtle'),
     seriesRow('منها: العمولات', 'of which: commission', pick((p) => p.totals.commission), R, 'subtle'),
     seriesRow('منها: الإضافات (انتقالات/بونص)', 'of which: additions', pick((p) => p.totals.additions), R, 'subtle'),
-    seriesRow('منها: الخصومات (مسحوبات/سلف/جزاءات)', 'of which: deductions', pick((p) => p.totals.deductions.neg()), R, 'subtle'),
+    seriesRow('منها: الخصومات (جزاءات؛ شهور ملف Excel: مسحوبات/سلف/جزاءات)', 'of which: deductions (penalties; Excel months: withdrawals/advances/penalties)', pick((p) => p.totals.deductions.neg()), R, 'subtle'),
     seriesRow('منها: خصم التأخير', 'of which: lateness', pick((p) => p.totals.lateness.neg()), R, 'subtle'),
     seriesRow('منها: مرتبات الملاك', 'of which: owners', pick((p) => p.totals.owners), R, 'subtle'),
+    seriesRow('للعلم: منها اتدفع بضاعة (مسحوبات — داخلة في المبيعات)', 'For info: of which paid in goods (withdrawals — in sales)', pick((p) => p.totals.paidInGoods), R, 'subtle'),
+    seriesRow('المدفوع نقدًا', 'Paid in cash', pick((p) => p.totals.payroll.minus(p.totals.paidInGoods)), R, 'subtle'),
     { ...seriesRow('ساعات العمل الفعلية', 'Actual hours', pick((p) => p.totals.actualHours), R), fmt: 'num2' },
     seriesRow('المسجل سابقًا في Yearly Sales (للمطابقة)', 'Legacy recorded salaries (reconciliation)', legacy, R),
     seriesRow('الفرق (الكشف − المسجل)', 'Difference (payroll − legacy)', sheet.map((x, i) => x.minus(legacy[i])), R),
@@ -516,24 +518,25 @@ export function appPayrollMonthTable(b: BranchResult, month: number): ReportTabl
     { key: 'comm', ar: 'العمولة', en: 'Commission', fmt: 'money' },
     { key: 'bon', ar: 'المكافآت', en: 'Bonuses', fmt: 'money' },
     { key: 'pen', ar: 'الجزاءات', en: 'Penalties', fmt: 'money' },
-    { key: 'wd', ar: 'المسحوبات', en: 'Withdrawals', fmt: 'money' },
-    { key: 'net', ar: 'الصافي', en: 'Net', fmt: 'money', emphasis: true },
+    { key: 'cost', ar: 'تكلفة المرتب', en: 'Salary cost', fmt: 'money', emphasis: true },
+    { key: 'wd', ar: 'المسحوبات (بضاعة)', en: 'Withdrawals (goods)', fmt: 'money' },
+    { key: 'net', ar: 'الصافي نقدًا', en: 'Net in cash', fmt: 'money' },
   ];
   const fmts = cols.map((c) => c.fmt);
   const rows: ReportRow[] = p.appLines.map((l) => ({
     ar: l.employee, en: l.employee, fmt: 'money', fmts,
-    values: [l.role ?? null, l.hours, l.salary, l.commission, l.bonuses, l.penalties, l.withdrawals, l.net],
+    values: [l.role ?? null, l.hours, l.salary, l.commission, l.bonuses, l.penalties, n(D(l.net).plus(D(l.withdrawals))), l.withdrawals, l.net],
   }));
-  for (const o of p.owners) rows.push({ ar: o.line.name, en: o.line.name, fmt: 'money', fmts, style: 'subtle', values: ['مرتب ثابت (مالك)', null, null, null, null, null, null, n(o.amount)] });
+  for (const o of p.owners) rows.push({ ar: o.line.name, en: o.line.name, fmt: 'money', fmts, style: 'subtle', values: ['مرتب ثابت (مالك)', null, null, null, null, null, n(o.amount), null, n(o.amount)] });
   const S = (f: (l: (typeof p.appLines)[number]) => number) => n(sum(p.appLines.map((l) => D(f(l)))));
   rows.push({ ar: 'إجمالي المرتبات الكلي', en: 'Total payroll', fmt: 'money', fmts, style: 'total',
-    values: [null, S((l) => l.hours ?? 0), S((l) => l.salary), S((l) => l.commission), S((l) => l.bonuses), S((l) => l.penalties), S((l) => l.withdrawals), n(p.totals.payroll)] });
+    values: [null, S((l) => l.hours ?? 0), S((l) => l.salary), S((l) => l.commission), S((l) => l.bonuses), S((l) => l.penalties), n(p.totals.payroll), S((l) => l.withdrawals), n(p.totals.payroll.minus(p.totals.paidInGoods))] });
   return {
     id: `payroll-app-b${b.branchId}-m${month}`,
     titleAr: `كشف المرتبات (من التطبيق) – ${MONTHS_AR[month - 1]}`, titleEn: `Payroll (from the app) – ${MONTHS_EN[month - 1]}`,
     labelAr: 'اسم الموظف', labelEn: 'Employee', columns: cols, rows,
-    notesAr: ['مصدر هذه السطور: صفحة «كشف الرواتب» في التطبيق (الراتب + العمولة + المكافآت − الجزاءات − المسحوبات). تُضاف مرتبات الملاك الثابتة من قسم المالية.'],
-    notesEn: ['Source: the app\'s payroll page (salary + commission + bonuses − penalties − withdrawals). Owners\' fixed salaries are added from the finance section.'],
+    notesAr: ['مصدر هذه السطور: صفحة «كشف الرواتب» في التطبيق. تكلفة المرتب = الراتب + العمولة + المكافآت − الجزاءات، وهي اللي بتدخل قائمة الدخل. المسحوبات جزء من المرتب اتدفع بضاعة (ومسجلة في المبيعات)، فمبتقللش التكلفة؛ الصافي نقدًا = التكلفة − المسحوبات. تُضاف مرتبات الملاك الثابتة من قسم المالية.'],
+    notesEn: ['Source: the app\'s payroll page. Salary cost = salary + commission + bonuses − penalties; this goes to the P&L. Withdrawals are part of the salary paid in goods (already in sales), so they do not lower the cost; net in cash = cost − withdrawals. Owners\' fixed salaries are added from the finance section.'],
   };
 }
 

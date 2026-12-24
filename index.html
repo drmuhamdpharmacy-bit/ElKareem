@@ -218,7 +218,8 @@ label{font-size:12px;color:var(--text2);font-weight:700;display:block;margin-bot
 .branch-sel{width:auto!important;max-width:280px;font-weight:700;color:var(--brand);border-color:rgba(21,128,61,.35)}
 
 /* ── PRINT ── */
-@media print{
+/* 💵 */.print-only{display:none}
+@media print{.print-only{display:inline}
   .sidebar,.topbar,.topbar-right,.hamburger,.notif-bar,.no-print{display:none!important}
   .main{margin-right:0!important}
   .content{padding:0!important}
@@ -1100,7 +1101,7 @@ async function afterLogin(session){
   state.user=profileToUser(p);
   resetData();
   if(isStaff()){
-    await loadStaffData();await loadUsers();await loadViewCache();await loadOwnerFigs();
+    await loadStaffData();await loadUsers();await loadViewCache();await loadOwnerFigs();await loadPayPaid();
     state.supBranches=null;if(state.user.role==='senior'&&state.user.empId)sb.rpc('my_branches').then(({data})=>{if(Array.isArray(data)&&data.length>1){state.supBranches=data;render()}}).catch(()=>{});
     await ensureAtt();
     await BALLS.loadStaff(); // 🎱 approved balls feed the payslips
@@ -1137,7 +1138,7 @@ async function doLogout(){
   await sb.auth.signOut();
   logoutLocal();
 }
-function logoutLocal(){_myBranches=null;ownerFigs=null;kioskActor=null;kioskPresent=null;state.kioskMode=null;clearTimeout(_kioskIdle);CUST.reset();CRM.reset();FIN.reset();NOTIF.reset();stopKiosk();document.querySelectorAll('.toast').forEach(t=>t.remove());state.loggedIn=false;state.user=null;state.myPerfEmpId=null;state.modal=null;resetData();render()}
+function logoutLocal(){_myBranches=null;ownerFigs=null;payPaid=null;kioskActor=null;kioskPresent=null;state.kioskMode=null;clearTimeout(_kioskIdle);CUST.reset();CRM.reset();FIN.reset();NOTIF.reset();stopKiosk();document.querySelectorAll('.toast').forEach(t=>t.remove());state.loggedIn=false;state.user=null;state.myPerfEmpId=null;state.modal=null;resetData();render()}
 
 // ══════════════════════════════════════════════
 //  NOTIFICATIONS
@@ -1386,7 +1387,7 @@ function missionCard(m,isEmployee,canUpload){
 // ══════════════════════════════════════════════
 function renderDashboard(){
   const md=getMonthData(),commData=calcCommission(md.sales||0),mk=monthKey();
-  const totalSal=countedEmps(mk).reduce((s,e)=>s+calcSalary(e,md.hours[e.id]||0),0);
+  const totalSal=isOwner()?payrollRows(mk).rows.reduce((s,x)=>s+salCost(x),0):0; // cost before withdrawals (owners only)
   const target=getMonthTarget();
   const salesPct=target>0?Math.min(100,((md.sales||0)/target)*100):0;
   const top=countedEmps(mk).map(e=>({e,kpi:getKPI(e.id,mk)})).sort((a,b)=>b.kpi-a.kpi).slice(0,5);
@@ -1448,6 +1449,39 @@ function renderMonthly(){
 
 // Payroll rows of the ACTIVE branch for a pay month — used by the payroll page and by المالية (finance.js),
 // so both always show the same net pay. Employees who left before the month are excluded.
+// 💰 Salary COST for the pharmacy = salary + commission + bonuses − penalties. Withdrawals are NOT subtracted: they are goods
+// the employee took (rung up as sales), i.e. part of the salary paid in goods. net (cash) = cost − withdrawals.
+const salCost=r=>r.net+r.wd;
+// 💵 مين قبض ومين لسه — OWNERS ONLY (table payroll_payments, supabase-payroll-paid.sql)
+let payPaid=null; // {'b1|2026-10|EK001':{amount,method,paid_on,note,paid_by}}; false = table not created yet
+const PAY_METHODS=['كاش','تحويل بنكي','InstaPay','محفظة'];
+async function loadPayPaid(){
+  payPaid=null;if(!isOwner())return;
+  const{data,error}=await sb.from('payroll_payments').select('branch,mk,emp_id,amount,method,paid_on,note,paid_by');
+  if(error){payPaid=false;console.warn('payroll payments',error.message);return}
+  payPaid={};(data||[]).forEach(r=>{payPaid[`${r.branch}|${r.mk}|${r.emp_id}`]=r});
+}
+const paidOf=(empId,mk=monthKey(),b=state.branch)=>payPaid?payPaid[`${b}|${mk}|${empId}`]||null:null;
+async function markPaid(list,mk=monthKey(),b=state.branch){ // list: [{empId,amount,method,paid_on,note}]
+  const rows=list.map(x=>({branch:b,mk,emp_id:x.empId,amount:Math.round((+x.amount||0)*100)/100,method:x.method||'كاش',paid_on:x.paid_on||todayCairo(),note:x.note||null,paid_by:state.user.name,updated_at:new Date().toISOString()}));
+  const{error}=await sb.from('payroll_payments').upsert(rows,{onConflict:'branch,mk,emp_id'});
+  if(error){showToast('❌ '+error.message,'error');return false}
+  rows.forEach(r=>{payPaid[`${b}|${mk}|${r.emp_id}`]=r});return true;
+}
+async function unmarkPaid(empId,mk=monthKey(),b=state.branch){
+  const{error}=await sb.from('payroll_payments').delete().eq('branch',b).eq('mk',mk).eq('emp_id',empId);
+  if(error){showToast('❌ '+error.message,'error');return false}
+  delete payPaid[`${b}|${mk}|${empId}`];return true;
+}
+function payCell(r,mk){
+  if(payPaid===false)return'<span style="font-size:11px;color:var(--text3)">شغّل supabase-payroll-paid.sql</span>';
+  if(!payPaid)return'…';
+  const p=paidOf(r.e.id,mk),diff=p?Math.round((r.net-p.amount)*100)/100:0;
+  if(!p)return r.net>0?`<button class="btn btn-success btn-xs no-print" data-pay="${esc(r.e.id)}">💵 دفع</button><span class="print-only">⬜ لسه</span>`:'—';
+  return`<div style="font-size:12px;line-height:1.6">${diff>=0.01?'<span class="badge badge-gold">🟡 دفعة ناقصة</span>':'<span class="badge badge-green">✅ اتدفع</span>'} ${fmtNum(p.amount,2)} ج.م<div style="color:var(--text2)">${esc(p.method)} · ${fmtDM(p.paid_on)}${p.note?' · '+esc(p.note):''}</div>
+    ${Math.abs(diff)>=0.01?`<div style="color:var(--danger);font-weight:700">⚠ ${diff>0?`لسه فاضل له ${fmtNum(diff,2)}`:`اتدفع زيادة ${fmtNum(-diff,2)}`} ج.م</div>`:''}
+    <span class="no-print"><button class="btn btn-ghost btn-xs" data-pay="${esc(r.e.id)}">✏️</button><button class="btn btn-ghost btn-xs" style="color:var(--danger)" data-unpay="${esc(r.e.id)}" title="إلغاء علامة الدفع">↩️</button></span></div>`;
+}
 function payrollRows(mk=monthKey()){
   const md=getMonthData(mk),commData=calcCommission(md.sales||0,mk);
   const list=mk===monthKey()?employees:(employeesAll||[]).filter(e=>!e.leftMk||mkOrd(e.leftMk)>=mkOrd(mk));
@@ -1494,21 +1528,26 @@ function renderPayrollMulti(){
 }
 function renderPayroll(){
   const mk=monthKey(),{md,commData,rows}=payrollRows(mk);
-  const grand=rows.reduce((t,r)=>t+r.net,0);
+  const grand=rows.reduce((t,r)=>t+r.net,0),cost=rows.reduce((t,r)=>t+salCost(r),0);
+  const due=rows.filter(r=>r.net>0),owed=r=>Math.max(0,Math.round((r.net-(paidOf(r.e.id,mk)?.amount||0))*100)/100),paid=payPaid?due.filter(r=>owed(r)<0.01):[],part=payPaid?due.filter(r=>paidOf(r.e.id,mk)&&owed(r)>=0.01).length:0,left=due.reduce((t,r)=>t+owed(r),0);
   return`<div class="grid-4" style="margin-bottom:16px">
-    <div class="stat-card"><span class="sc-icon">💰</span><div class="sc-label">إجمالي الرواتب</div><div class="sc-val" style="color:var(--gold2)">${fmtNum(grand)} ج.م</div></div>
+    <div class="stat-card"><span class="sc-icon">💰</span><div class="sc-label">إجمالي الصافي (المدفوع للموظفين)</div><div class="sc-val" style="color:var(--gold2)">${fmtNum(grand)} ج.م</div>${Math.abs(cost-grand)>=1?`<div style="font-size:11px;color:var(--text2);margin-top:4px">تكلفة المرتبات قبل المسحوبات: ${fmtNum(cost)} ج.م</div>`:''}</div>
     <div class="stat-card"><span class="sc-icon">📈</span><div class="sc-label">مجمع العمولة</div><div class="sc-val" style="color:var(--success)">${fmtNum(commData.pool)} ج.م</div></div>
     <div class="stat-card"><span class="sc-icon">💹</span><div class="sc-label">المبيعات</div><div class="sc-val">${fmtNum(md.sales||0)} ج.م</div></div>
     <div class="stat-card"><span class="sc-icon">👥</span><div class="sc-label">عدد الموظفين</div><div class="sc-val">${countedEmps(mk).length}</div></div>
   </div>
+  ${payPaid&&due.length?`<div class="card no-print" style="margin-bottom:12px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;${paid.length===due.length?'border:1px solid var(--success)':''}">
+    <div style="font-weight:800">💵 القبض: ${paid.length===due.length?'<span style="color:var(--success)">الكل قبض ✅</span>':`قبض كامل ${paid.length} من ${due.length}${part?` · دفعة ناقصة ${part}`:''} · فاضل <span style="color:var(--danger)">${fmtNum(left,2)} ج.م</span> لـ ${due.length-paid.length} موظف`}</div>
+    <div style="flex:1;min-width:120px;height:8px;background:var(--bg3);border-radius:6px;overflow:hidden"><div style="height:100%;width:${due.length?paid.length/due.length*100:0}%;background:var(--success)"></div></div>
+    ${due.some(r=>!paidOf(r.e.id,mk))?'<button class="btn btn-ghost btn-sm" id="pay-all-btn">✅ علّم الباقي مدفوع</button>':''}</div>`:''}
   <div class="card no-print" style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap">
     <button class="btn btn-ghost" id="print-payroll-btn">🖨️ طباعة كشف الرواتب</button>
     <button class="btn btn-ghost" id="export-payroll-btn">📊 تصدير CSV</button>
     ${isOwner()?(ap=>ap?`<span class="badge badge-green" style="align-self:center">✅ اعتُمدت وأُرسلت الكشوف — ${esc(ap.by)} · ${new Date(ap.at).toLocaleString('ar-EG',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'})}</span><button class="btn btn-ghost btn-sm" id="approve-payroll-btn" data-again="1">↻ إعادة إرسال الكشوف</button>`:`<button class="btn btn-success" id="approve-payroll-btn">✅ اعتماد الرواتب وإرسال الكشوف للموظفين</button>`)((monthlyData[mk]||{}).payrollApproved):''}
   </div>
   <div class="card" id="payroll-table-section"><div class="section-header"><h3>📋 كشف الرواتب — ${MONTHS_AR[state.month]} ${state.year}${payRangeHTML()}</h3><span class="badge badge-gray">${commData.label}</span></div>
-    <div class="table-wrap"><table><thead><tr><th>الموظف</th><th>الساعات</th><th>الراتب</th><th>العمولة (${commData.rate}%)</th><th>المكافآت</th><th>الجزاءات</th><th>المسحوبات</th><th>الصافي</th><th class="no-print">كشف</th></tr></thead>
-    <tbody>${rows.map(r=>`<tr><td><div style="font-weight:700">${r.e.name}</div><div style="font-size:11px;color:var(--text2)">${r.e.role}</div></td><td>${fmtNum(r.hrs,2)}</td><td>${fmtNum(r.sal,2)} ج.م</td><td style="color:${r.comm>0?'var(--gold2)':'var(--text3)'}">${r.comm>0?fmtNum(r.comm,2)+' ج.م':'—'}</td><td style="color:var(--success)">${r.bt>0?'\u200E+'+fmtNum(r.bt)+' ج.م':'—'}</td><td style="color:var(--danger)">${penShow(r.pt,r.ptDays,r.ptDayAmt)}</td><td style="color:var(--danger)">${r.wd>0?'\u200E-'+fmtNum(r.wd,2)+' ج.م':'—'}</td><td style="font-weight:800;color:var(--gold2);font-size:15px">${fmtNum(r.net,2)} ج.م</td><td class="no-print"><button class="btn btn-ghost btn-xs" data-payslip="${esc(r.e.id)}" title="طباعة كشف الراتب">🧾</button></td></tr>`).join('')}<tr class="table-footer"><td colspan="7" style="text-align:left;padding:12px 14px">الإجمالي الكلي</td><td style="font-size:16px;font-weight:800;color:var(--gold2)">${fmtNum(grand,2)} ج.م</td><td class="no-print"></td></tr></tbody></table></div>
+    <div class="table-wrap"><table><thead><tr><th>الموظف</th><th>الساعات</th><th>الراتب</th><th>العمولة (${commData.rate}%)</th><th>المكافآت</th><th>الجزاءات</th><th>المسحوبات</th><th>الصافي</th><th>القبض</th><th class="no-print">كشف</th></tr></thead>
+    <tbody>${rows.map(r=>`<tr${paidOf(r.e.id,mk)?' style="background:rgba(22,163,74,.05)"':''}><td><div style="font-weight:700">${r.e.name}</div><div style="font-size:11px;color:var(--text2)">${r.e.role}</div></td><td>${fmtNum(r.hrs,2)}</td><td>${fmtNum(r.sal,2)} ج.م</td><td style="color:${r.comm>0?'var(--gold2)':'var(--text3)'}">${r.comm>0?fmtNum(r.comm,2)+' ج.م':'—'}</td><td style="color:var(--success)">${r.bt>0?'\u200E+'+fmtNum(r.bt)+' ج.م':'—'}</td><td style="color:var(--danger)">${penShow(r.pt,r.ptDays,r.ptDayAmt)}</td><td style="color:var(--danger)">${r.wd>0?'\u200E-'+fmtNum(r.wd,2)+' ج.م':'—'}</td><td style="font-weight:800;color:var(--gold2);font-size:15px">${fmtNum(r.net,2)} ج.م</td><td>${payCell(r,mk)}</td><td class="no-print"><button class="btn btn-ghost btn-xs" data-payslip="${esc(r.e.id)}" title="طباعة كشف الراتب">🧾</button></td></tr>`).join('')}<tr class="table-footer"><td colspan="7" style="text-align:left;padding:12px 14px">الإجمالي الكلي</td><td style="font-size:16px;font-weight:800;color:var(--gold2)">${fmtNum(grand,2)} ج.م</td><td style="font-size:12px">${payPaid&&due.length?`فاضل ${fmtNum(left,2)}`:''}</td><td class="no-print"></td></tr></tbody></table></div>
   </div>`;
 }
 
@@ -1680,7 +1719,7 @@ function renderLeaderboard(){
 
 function renderInsights(){
   const md=getMonthData(),mk=monthKey(),commData=calcCommission(md.sales||0);
-  const totalSal=countedEmps(mk).reduce((s,e)=>s+calcSalary(e,md.hours[e.id]||0),0);
+  const totalSal=isOwner()?payrollRows(mk).rows.reduce((s,x)=>s+salCost(x),0):0; // cost before withdrawals (owners only)
   const insights=[];
   if(commOn()&&(md.sales||0)<commThreshold())insights.push({t:'warn',icon:'⚠️',title:'المبيعات أقل من حد العمولة',body:`تحتاج ${fmtNum(commThreshold()-(md.sales||0))} ج.م إضافية لبدء العمولة`});
   else if(commOn())insights.push({t:'success',icon:'✅',title:'تم تحقيق حد العمولة',body:`${fmtNum(md.sales)} ج.م — ${commData.rate}% — مجمع ${fmtNum(commData.pool,2)} ج.م`});
@@ -2309,7 +2348,7 @@ async function backupJSON(){
 function branchComparisonCard(){
   const ids=Object.keys(branchData);if(!isOwner()||ids.length<2)return'';
   const mk=monthKey();
-  const rows=ids.map(b=>withBranch(b,()=>{const md=getMonthData(mk),t=getMonthTarget(),c=calcCommission(md.sales||0,mk);return{b,name:branchName(b),sales:md.sales||0,target:t,pct:t>0?(md.sales||0)/t*100:0,rate:c.rate,ids:countedEmps(mk).map(e=>e.id),pay:payrollRows(mk).rows.reduce((s,x)=>s+x.net,0)}})).map(r=>({...r,emps:r.ids.length}));
+  const rows=ids.map(b=>withBranch(b,()=>{const md=getMonthData(mk),t=getMonthTarget(),c=calcCommission(md.sales||0,mk);return{b,name:branchName(b),sales:md.sales||0,target:t,pct:t>0?(md.sales||0)/t*100:0,rate:c.rate,ids:countedEmps(mk).map(e=>e.id),pay:payrollRows(mk).rows.reduce((s,x)=>s+salCost(x),0)}})).map(r=>({...r,emps:r.ids.length}));
   // a person who works in two branches is one employee in the total (and counts in a branch only in a month he worked there)
   const uniq=new Set(rows.flatMap(r=>r.ids)).size,both=rows.reduce((t,r)=>t+r.emps,0)-uniq;
   const tot={...rows.reduce((a,r)=>({sales:a.sales+r.sales,target:a.target+r.target,pay:a.pay+r.pay}),{sales:0,target:0,pay:0}),emps:uniq};
@@ -2426,6 +2465,15 @@ function renderModal(){
       <p style="color:var(--text2);font-size:12px;margin-bottom:10px">«إلغاء خصم هذا اليوم» يلغي الخصم فقط — يبقى اليوم تأخيراً في KPI، ولا يُحسب من أذونات التأخير. الخصم الحالي: <strong style="color:var(--danger)">${fmtNum(lp.days,1)} يوم${isOwner()?` = ${fmtNum(lp.amount,2)} ج.م`:''}</strong>${e?.noLatePen?' — <strong>هذا الموظف معفى من خصم التأخير</strong>':''}</p>
       ${rows?`<div class="table-wrap"><table><thead><tr><th>اليوم</th><th>الحضور</th><th>التأخير</th><th>الحالة</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p style="color:var(--text3)">لا يوجد تأخير هذا الشهر</p>'}
       <div class="modal-footer"><button class="btn btn-primary" id="modal-cancel-2">تم</button></div>`;
+  } else if(m.type==='pay-mark'){
+    const r=payrollRows(monthKey()).rows.find(x=>x.e.id===m.empId)||{e:{name:m.empId},net:0},p=paidOf(m.empId)||{};
+    content=`<div class="modal-header"><h3>💵 دفع مرتب — ${esc(r.e.name)}</h3><button class="modal-close" id="modal-cancel">✕</button></div>
+      <p style="color:var(--text2);font-size:13px;margin-bottom:12px">${MONTHS_AR[state.month]} ${state.year} · ${esc(branchName(state.branch))} — الصافي المستحق: <strong>${fmtNum(r.net,2)} ج.م</strong></p>
+      <div class="grid-2"><div class="form-group"><label>المبلغ المدفوع</label><input type="number" step="0.01" min="0" id="pay-amount" value="${p.amount??Math.round(r.net*100)/100}"></div>
+      <div class="form-group"><label>طريقة الدفع</label><select id="pay-method">${PAY_METHODS.map(x=>`<option${(p.method||'كاش')===x?' selected':''}>${x}</option>`).join('')}</select></div></div>
+      <div class="grid-2"><div class="form-group"><label>تاريخ الدفع</label><input type="date" id="pay-date" value="${p.paid_on||todayCairo()}"></div>
+      <div class="form-group"><label>ملاحظة (اختياري)</label><input id="pay-note" maxlength="120" value="${esc(p.note||'')}" placeholder="مثلاً: دفعة أولى"></div></div>
+      <div class="modal-footer"><button class="btn btn-ghost" id="modal-cancel-2">إلغاء</button><button class="btn btn-success" id="modal-save">✅ تم الدفع</button></div>`;
   } else if(m.type==='add-latefree'){
     content=`<div class="modal-header"><h3>🕊️ إلغاء التأخير ليوم للفرع كله</h3><button class="modal-close" id="modal-cancel">✕</button></div>
       <p style="color:var(--text2);font-size:13px;margin-bottom:14px">كل من تأخر في هذا اليوم في <strong>${esc(branchName(state.branch))}</strong> لا يُحسب عليه تأخير، ولا يُخصم ذلك من أذونات التأخير الشهرية لأي موظف. الحضور والساعات تبقى كما هي.</p>
@@ -2802,6 +2850,13 @@ function bindEvents(){
     saveAll();render();showToast(`تم اعتماد الرواتب وإرسال ${rows.length} كشف ✓`);
   });
   document.getElementById('print-payroll-btn')?.addEventListener('click',()=>window.print());
+  document.querySelectorAll('[data-pay]').forEach(b=>b.addEventListener('click',()=>{state.modal={type:'pay-mark',empId:b.dataset.pay};render()}));
+  document.querySelectorAll('[data-unpay]').forEach(b=>b.addEventListener('click',async()=>{if(!confirm('إلغاء علامة الدفع للموظف ده؟'))return;if(await unmarkPaid(b.dataset.unpay)){render();showToast('اتلغت علامة الدفع')}}));
+  document.getElementById('pay-all-btn')?.addEventListener('click',async e=>{
+    const mk=monthKey(),left=payrollRows(mk).rows.filter(r=>r.net>0&&!paidOf(r.e.id,mk));
+    if(!left.length||!confirm(`تسجيل دفع ${left.length} موظف كاش بتاريخ النهارده (إجمالي ${fmtNum(left.reduce((t,r)=>t+r.net,0),2)} ج.م)؟`))return;
+    e.target.disabled=true;if(await markPaid(left.map(r=>({empId:r.e.id,amount:r.net,method:'كاش'})))){render();showToast(`✅ اتسجل دفع ${left.length} موظف`)}else e.target.disabled=false;
+  });
   document.getElementById('export-payroll-btn')?.addEventListener('click',()=>{
     const md=getMonthData(),commData=calcCommission(md.sales||0),mk=monthKey();
     let csv='الموظف,الدور,الساعات,الراتب,العمولة,المكافآت,الجزاءات,المسحوبات,الصافي\n';
@@ -2990,6 +3045,14 @@ function bindEvents(){
         if(on)l.push({date:day,by:state.user.name,at:new Date().toISOString()});if(l.length)w[mm.empId]=l;else delete w[mm.empId];saveAll();render()};
       document.querySelectorAll('[data-late-waive]').forEach(b=>b.onclick=()=>{setW(b.dataset.lateWaive,true);showToast('تم إلغاء خصم هذا اليوم ✓')});
       document.querySelectorAll('[data-late-unwaive]').forEach(b=>b.onclick=()=>{setW(b.dataset.lateUnwaive,false);showToast('تم إرجاع الخصم')});
+    } else if(mm.type==='pay-mark'){
+      document.getElementById('modal-save')?.addEventListener('click',async e=>{
+        const $=id=>document.getElementById(id),amount=+$('pay-amount').value;
+        if(!(amount>=0)||$('pay-amount').value===''){showToast('اكتب المبلغ','error');return}
+        e.target.disabled=true;
+        if(await markPaid([{empId:mm.empId,amount,method:$('pay-method').value,paid_on:$('pay-date').value,note:$('pay-note').value.trim()}])){state.modal=null;render();showToast('✅ اتسجل الدفع')}
+        else e.target.disabled=false;
+      });
     } else if(mm.type==='add-latefree'){
       document.getElementById('modal-save')?.addEventListener('click',()=>{
         const date=document.getElementById('lf-date').value,note=document.getElementById('lf-note').value.trim();

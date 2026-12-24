@@ -70,8 +70,10 @@ export interface PayrollMonthResult {
     lateness: Decimal;
     owners: Decimal;
     employees: Decimal;
-    /** Σ net pay + Σ owners – the P&L "Salaries" line when non-zero. */
+    /** Σ employees' cost + Σ owners – the P&L "Salaries" line when non-zero. */
     payroll: Decimal;
+    /** App months: withdrawals (goods taken, already recorded as sales) — part of the salary, paid in goods instead of cash. */
+    paidInGoods: Decimal;
     actualHours: Decimal;
   };
   sharesPct: Decimal;
@@ -163,6 +165,7 @@ export function computePayrollMonth(args: {
       owners: ownersTotal,
       employees,
       payroll: employees.plus(ownersTotal),
+      paidInGoods: ZERO,
       actualHours: sum(lines.map((l) => D(l.line.actualHours))),
     },
     sharesPct: sum(args.shares.map((x) => D(x.sharePct))),
@@ -181,7 +184,10 @@ export function linkedPayrollMonth(month: number, app: LinkedPayrollMonth | null
   const lines = app?.lines ?? [];
   const owners = ownerLines.map((line) => ({ line, amount: D(line.fixedAmount) }));
   const ownersTotal = sum(owners.map((o) => o.amount));
-  const employees = sum(lines.map((l) => D(l.net)));
+  // The cost of salaries is the pay BEFORE withdrawals: a withdrawal is goods the employee took (rung up as a sale),
+  // paid for out of the salary — part of the salary paid in goods, not a saving. Penalties do lower the cost.
+  const withdrawals = sum(lines.map((l) => D(l.withdrawals)));
+  const employees = sum(lines.map((l) => D(l.net).plus(D(l.withdrawals))));
   const commission = sum(lines.map((l) => D(l.commission)));
   return {
     month,
@@ -194,11 +200,12 @@ export function linkedPayrollMonth(month: number, app: LinkedPayrollMonth | null
       salaryByHours: sum(lines.map((l) => D(l.salary))),
       commission,
       additions: sum(lines.map((l) => D(l.bonuses))),
-      deductions: sum(lines.map((l) => D(l.penalties).plus(D(l.withdrawals)))),
+      deductions: sum(lines.map((l) => D(l.penalties))),
       lateness: ZERO,
       owners: ownersTotal,
       employees,
       payroll: employees.plus(ownersTotal),
+      paidInGoods: withdrawals,
       actualHours: sum(lines.map((l) => D(l.hours))),
     },
     sharesPct: ZERO,
