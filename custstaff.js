@@ -5,7 +5,7 @@
 //  Server: supabase-customers.sql (staff_cust_* functions). Uses the app's globals.
 // ════════════════════════════════════════════════════════════════════
 const CUST = (() => {
-  const S = {orders: {}, loading: {}, missing: false, found: undefined, coupon: null, timer: null, newCount: 0, zoom: null, img: {}, findPhone: '', couponCode: '', dirty: false,
+  const S = {orders: {}, loading: {}, missing: false, found: undefined, coupon: null, timer: null, newCount: 0, zoom: null, img: {}, rx: {}, findPhone: '', couponCode: '', dirty: false,
     rc: {}, rcMissing: false, rcPhone: '', rcFound: null, rimg: {}, reward: null, rewardCode: '', health: null, ph: null, phLoading: false, phMissing: false, dl: null, dlFrom: '', dlTo: ''};
   const isStaffRole = () => state.user && (['owner', 'senior', 'employee'].includes(state.user.role) || (typeof kioskActing === 'function' && kioskActing()));   // + «شاشة الحضور» with a picked employee
   const KIND = {refill: '🛍️ علاج شهري', prescription: '📄 روشتة', consult: '💬 استشارة', other: '🛍️ طلب'};
@@ -15,6 +15,13 @@ const CUST = (() => {
     'متابعة الأدوية الشهرية', 'توصيل للمنازل', 'تحاليل سريعة', 'مستلزمات طبية', 'مستلزمات الأم والطفل'];
   const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
   const waNum = (p) => { const d = String(p || '').replace(/\D/g, ''); return d.startsWith('0') ? '2' + d : d; };
+  // 🤖 AI reading of a prescription photo (ai.js): a button, then the medicines table for the pharmacist to check
+  const rxBox = (id) => { const x = S.rx[id];
+    if (!x) return `<div><button class="btn btn-ghost btn-sm" style="margin-top:6px" data-cust-rx="${id}">🤖 اقرأ الروشتة</button></div>`;
+    if (x.loading) return '<div style="margin-top:6px;color:var(--text2);font-size:13px">🤖 بيقرأ الروشتة…</div>';
+    if (x.err) return `<div style="margin-top:6px;font-size:13px;color:var(--danger)">${esc(x.err)} <button class="btn btn-ghost btn-xs" data-cust-rx="${id}">جرّب تاني</button></div>`;
+    return `<div style="margin-top:8px;border:1px solid var(--border);border-radius:10px;padding:8px 10px;background:var(--bg2,transparent)">${AI.rxHTML(x.r)}
+      <button class="btn btn-ghost btn-xs" style="margin-top:4px" data-cust-rx="${id}" data-again="1">🔄 اقرأها تاني</button></div>`; };
   const ago = (t) => { const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'الآن' : m < 60 ? `منذ ${m} د` : m < 1440 ? `منذ ${Math.round(m / 60)} س` : new Date(t).toLocaleDateString('ar-EG', {day: 'numeric', month: 'short'}); };
   const errText = (e) => {
     const m = String((e && e.message) || e);
@@ -77,6 +84,7 @@ const CUST = (() => {
           ${o.details ? `<div style="background:var(--bg3);border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px;white-space:pre-wrap">${esc(o.details)}</div>` : ''}
           ${o.has_image || o.image ? (S.img[o.id] ? `<img src="${safeImg(S.img[o.id])}" data-cust-zoom="${o.id}" style="max-width:220px;max-height:160px;border-radius:8px;margin-top:8px;cursor:zoom-in;border:1px solid var(--border)" alt="روشتة">`
             : `<div><button class="btn btn-ghost btn-sm" style="margin-top:8px" data-cust-img="${o.id}">📄 عرض صورة الروشتة</button></div>`) : ''}
+          ${(o.has_image || o.image) && typeof AI !== 'undefined' && !state.viewAs ? rxBox(o.id) : ''}
           ${o.taken_by ? `<div style="font-size:11px;color:var(--text3);margin-top:6px">استلمه: ${esc(o.taken_by)}${o.taken_at ? ' · ' + ago(o.taken_at) : ''}</div>` : ''}
         </div>
         <div style="display:flex;flex-direction:column;gap:6px;align-items:stretch;min-width:150px">
@@ -355,6 +363,13 @@ const CUST = (() => {
     document.querySelectorAll('[data-cust-done]').forEach((b) => b.onclick = () => setOrder(b.dataset.custDone, 'done'));
     document.querySelectorAll('[data-cust-cancel]').forEach((b) => b.onclick = () => { if (confirm('إلغاء هذا الطلب؟')) setOrder(b.dataset.custCancel, 'cancelled'); });
     document.querySelectorAll('[data-cust-zoom]').forEach((im) => im.onclick = () => { S.zoom = +im.dataset.custZoom; render(); });
+    document.querySelectorAll('[data-cust-rx]').forEach((b) => b.onclick = async () => {   // 🤖 read the prescription photo
+      const id = +b.dataset.custRx, again = b.dataset.again === '1';
+      S.rx[id] = {loading: true}; render();
+      try { const d = await AI.rxRead(id, again); S.rx[id] = {r: d.result, at: d.at}; }
+      catch (e) { S.rx[id] = {err: AI.errText(e.message)}; }
+      render();
+    });
     document.querySelectorAll('[data-cust-img]').forEach((b) => b.onclick = async () => {
       b.disabled = true; b.textContent = '⏳ …';
       const {data, error} = await sb.rpc('staff_cust_order_image', {p_id: +b.dataset.custImg});
