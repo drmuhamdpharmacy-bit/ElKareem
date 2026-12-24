@@ -40,6 +40,12 @@ textarea{min-height:80px;resize:vertical}
 .nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--border);display:flex;justify-content:space-around;padding:6px 0 calc(6px + env(safe-area-inset-bottom));z-index:10}
 .nav button{border:none;background:none;font-family:inherit;font-size:11px;font-weight:700;color:var(--text3);display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer;padding:4px 4px;flex:1;min-width:0;white-space:nowrap}
 .nav button span{font-size:20px}.nav button.on{color:var(--green)}
+.ai-fab{position:fixed;left:14px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:30;border:0;border-radius:999px;padding:11px 16px;font-weight:800;font-size:14px;color:#fff;background:linear-gradient(135deg,#0f766e,#16a34a);box-shadow:0 6px 18px rgba(0,0,0,.2)}
+.ai-panel{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:45;display:flex;justify-content:center;align-items:flex-end}
+.ai-box{background:#fff;width:100%;max-width:560px;height:min(78vh,640px);border-radius:18px 18px 0 0;display:flex;flex-direction:column;padding:12px}
+.ai-log{flex:1;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:6px 2px}
+.ai-m{max-width:88%;padding:9px 12px;border-radius:14px;line-height:1.7;white-space:pre-wrap;font-size:14px}
+.ai-u{align-self:flex-start;background:#16a34a;color:#fff}.ai-a{align-self:flex-end;background:#f1f5f2}
 .toast{position:fixed;top:14px;left:50%;transform:translateX(-50%);background:#14261b;color:#fff;padding:10px 16px;border-radius:12px;font-weight:700;z-index:50;max-width:90vw;text-align:center}
 .toast.err{background:var(--danger)}
 .muted{color:var(--text2);font-size:13px}.small{font-size:12px;color:var(--text3)}
@@ -570,13 +576,54 @@ function bindHealth() {
   $('push-later')?.addEventListener('click', () => { localStorage.setItem('ek_push_dismiss', '1'); render(); });
 }
 
+// 💬 مساعد آلي (Claude, Edge Function «ai-assist»): general questions only — branches, hours, services, how to use the app.
+// It never gets the health profile, and medical questions are sent to the pharmacist.
+S.chat = {open: false, msgs: [], busy: false, off: false};
+const CHAT_ERR = {cust_limit: 'خلصت أسئلة النهارده 🙏 جرّب بكرة، أو كلّم الفرع.', ai_cap: 'المساعد مش متاح دلوقتي، كلّم الفرع أو ابعت «استشارة».', ai_off: 'المساعد مش متاح دلوقتي.', not_signed_in: 'سجّل الدخول من جديد.'};
+function chatPanel() {
+  const c = S.chat;
+  return `<div class="ai-panel" id="ai-bg"><div class="ai-box">
+    <div style="display:flex;justify-content:space-between;align-items:center"><strong>💬 مساعد صيدليات الكريم</strong><button class="btn ghost sm" id="ai-x">✕</button></div>
+    <div class="muted" style="font-size:12px;margin:4px 0 6px">مساعد آلي (ذكاء اصطناعي) للأسئلة العامة: الفروع، المواعيد، الخدمات، وطريقة الطلب. مش بديل عن الصيدلي — لأي سؤال عن دواء أو جرعة ابعت «استشارة». متكتبش بيانات صحية أو شخصية هنا. للطوارئ: 123.</div>
+    <div class="ai-log" id="ai-log">${c.msgs.length ? c.msgs.map((m) => `<div class="ai-m ${m.role === 'user' ? 'ai-u' : 'ai-a'}">${esc(m.content)}</div>`).join('')
+      : ['الفروع مفتوحة دلوقتي؟', 'أبعت روشتة إزاي؟', 'عندكم قياس ضغط؟'].map((q) => `<button class="btn ghost sm" style="align-self:flex-start" data-aiq="${esc(q)}">${esc(q)}</button>`).join('')}
+      ${c.busy ? '<div class="ai-m ai-a">…</div>' : ''}</div>
+    <div style="display:flex;gap:6px;margin-top:6px"><input id="ai-q" maxlength="500" placeholder="اكتب سؤالك…" style="flex:1;min-width:0;margin:0"${c.busy ? ' disabled' : ''}><button class="btn" id="ai-send" style="width:auto;flex:0 0 auto;margin:0;padding:0 18px"${c.busy ? ' disabled' : ''}>إرسال</button></div>
+  </div></div>`;
+}
+async function chatAsk(q) {
+  const c = S.chat; q = String(q || '').trim(); if (!q || c.busy) return;
+  c.msgs.push({role: 'user', content: q}); c.busy = true; render();
+  try {
+    const {data, error} = await sb.functions.invoke('ai-assist', {body: {mode: 'cust', token: S.token, messages: c.msgs.filter((m) => !m.err).map(({role, content}) => ({role, content}))}});
+    if (error) { let code = ''; try { code = (await error.context.json()).error; } catch {} throw new Error(code); }
+    c.msgs.push({role: 'assistant', content: data.answer});
+  } catch (e) {
+    c.msgs[c.msgs.length - 1].err = true;
+    c.msgs.push({role: 'assistant', content: CHAT_ERR[e.message] || 'المساعد مش متاح دلوقتي، جرّب تاني بعد شوية.', err: true});
+    if (e.message === 'ai_off') c.off = true;
+  }
+  c.busy = false; render();
+}
+function bindChat() {
+  $('ai-open')?.addEventListener('click', () => { S.chat.open = true; render(); });
+  $('ai-x')?.addEventListener('click', () => { S.chat.open = false; render(); });
+  $('ai-bg')?.addEventListener('click', (e) => { if (e.target.id === 'ai-bg') { S.chat.open = false; render(); } });
+  $('ai-send')?.addEventListener('click', () => chatAsk($('ai-q').value));
+  $('ai-q')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') chatAsk(e.target.value); });
+  document.querySelectorAll('[data-aiq]').forEach((b) => b.onclick = () => chatAsk(b.dataset.aiq));
+  const l = $('ai-log'); if (l) l.scrollTop = l.scrollHeight;
+  if (S.chat.open && !S.chat.busy) $('ai-q')?.focus();
+}
+
 function render() {
   const app = $('app');
   if (!S.me) { app.innerHTML = authScreen(); bind(); return; }
   const tabs = [['home', '🏠', 'الرئيسية'], ['order', '🛍️', 'اطلب'], ...(S.st ? [['stamps', '🎯', 'بطاقتي']] : []), ...(S.h ? [['health', '❤️', 'صحتي']] : []), ['orders', '📋', 'طلباتي'], ['file', '👤', 'ملفي']];
   app.innerHTML = ({home: homeTab, order: orderTab, orders: ordersTab, file: fileTab, stamps: stampsTab, health: healthTab}[S.tab] || homeTab)() +
-    `<nav class="nav">${tabs.map(([k, i, l]) => `<button class="${S.tab === k ? 'on' : ''}" data-go="${k}"><span>${i}</span>${l}</button>`).join('')}</nav>` + (S.notesOpen ? notesPanel() : '');
-  bind(); bindHealth();
+    `<nav class="nav">${tabs.map(([k, i, l]) => `<button class="${S.tab === k ? 'on' : ''}" data-go="${k}"><span>${i}</span>${l}</button>`).join('')}</nav>` + (S.notesOpen ? notesPanel() : '')
+    + (S.chat.off ? '' : S.chat.open ? chatPanel() : '<button class="ai-fab" id="ai-open">💬 اسأل المساعد</button>');
+  bind(); bindHealth(); bindChat();
   S.pop = -1;
   if (S.party) { const m = S.party; S.party = null; S.celebrate = null; setTimeout(() => { confetti(); toast(m); }, 300); }
   if (S.celebrate) { const c = S.celebrate; S.celebrate = null; setTimeout(() => { confetti(); toast(c === 'card' ? '🎉 بطاقتك اكتملت — جايزتك جاهزة!' : '🌿 ختم جديد على بطاقتك!'); }, 300); }
@@ -639,7 +686,7 @@ function bind() {
     await loadMe(); render(); toast('تم الحفظ ✓');
   }));
   $('pw-go')?.addEventListener('click', (e) => busy(e.target, async () => { await rpc('cust_change_password', {p_token: S.token, p_old: $('pw-old').value, p_new: $('pw-new').value}); $('pw-old').value = $('pw-new').value = ''; toast('تم تغيير كلمة المرور ✓'); }));
-  $('logout')?.addEventListener('click', async () => { await dropPush(); try { await rpc('cust_logout', {p_token: S.token}); } catch {} localStorage.removeItem(TK); S.token = null; S.me = null; S.auth = 'login'; render(); });
+  $('logout')?.addEventListener('click', async () => { await dropPush(); try { await rpc('cust_logout', {p_token: S.token}); } catch {} localStorage.removeItem(TK); S.token = null; S.me = null; S.chat.msgs = []; S.chat.open = false; S.auth = 'login'; render(); });
   $('del-go')?.addEventListener('click', (e) => { if (!confirm('حذف حسابك نهائياً؟ لا يمكن التراجع.')) return; busy(e.target, async () => { await rpc('cust_delete_account', {p_token: S.token, p_password: $('del-pass').value}); localStorage.removeItem(TK); S.token = null; S.me = null; render(); toast('تم حذف حسابك'); }); });
 }
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});

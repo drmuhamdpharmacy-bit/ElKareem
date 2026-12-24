@@ -36,6 +36,7 @@ function verify(tok) {
   return c.exp && c.exp < Date.now() / 1000 ? null : c;
 }
 const ANON = sign({ role: 'anon', iss: 'e2e' });
+if (process.env.PRINT_KEYS) console.log('SERVICE=' + sign({ role: 'service_role', iss: 'e2e' }) + '\nANON=' + ANON);
 
 // ------------------------------------------------------------------ helpers
 const ID = /^[a-z_][a-z0-9_]*$/;
@@ -51,7 +52,7 @@ async function asRole(claims, fn) {
   try {
     await c.query('begin');
     await c.query(`select set_config('request.jwt.claims', $1, true)`, [JSON.stringify(claims)]);
-    await c.query(`set local role ${claims.role === 'authenticated' ? 'authenticated' : 'anon'}`);
+    await c.query(`set local role ${claims.role === 'authenticated' ? 'authenticated' : claims.role === 'service_role' ? 'service_role' : 'anon'}`);
     const out = await fn(c);
     await c.query('commit');
     return out;
@@ -205,6 +206,11 @@ http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/rest/v1/')) {
       const claims = verify((req.headers.authorization || '').replace(/^Bearer /, '')) || { role: 'anon' };
       return await rest(req, res, url, claims);
+    }
+    if (url.pathname.startsWith('/functions/v1/')) { // local Edge Functions (deno) on port 54330
+      const body = await new Promise((ok) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => ok(b)); });
+      const r = await fetch('http://localhost:54330' + url.pathname.replace('/functions/v1', ''), { method: req.method, headers: { 'content-type': 'application/json', authorization: req.headers.authorization || '' }, body: req.method === 'POST' ? body : undefined });
+      res.writeHead(r.status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }); return res.end(await r.text());
     }
     if (url.pathname.startsWith('/realtime/') || url.pathname.startsWith('/storage/')) return send(res, 404, {});
     return staticFile(res, url.pathname);
