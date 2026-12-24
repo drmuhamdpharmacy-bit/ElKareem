@@ -534,6 +534,16 @@ async function ensureAtt(force){
   const bs=isStaff()?Object.keys(branchData):[state.user.branch,...Object.keys(myOtherViews||{})];
   await Promise.all(bs.filter(b=>force||!attDays[`${b}|${state.year}`]).map(b=>loadAttDays(b,state.year).catch(e=>console.warn('attendance',e))));
 }
+// 🏢 A second-branch record (e.home = his main branch) counts in this branch — staff lists, leaderboard,
+// KPI averages, his combined KPI — only in a month he actually worked here (a check-in, or hours typed in).
+// Until then he is not part of this branch at all, so his KPI and everyone else's are not pulled down.
+function countsInBranch(e,mk=monthKey()){
+  if(!e||!e.home||e.home===state.branch)return true;
+  if(((monthlyData[mk]||{}).hours||{})[e.id]>0)return true;
+  const rows=attRowsFor(state.branch,mk);
+  return rows==null?false:rows.some(r=>r.emp_id===e.id);
+}
+function countedEmps(mk=monthKey()){return employees.filter(e=>countsInBranch(e,mk))}
 function attRowsFor(b,mk){
   const k=b+'|'+mk;if(k in _attMemo)return _attMemo[k];
   const[y,m]=mk.split('-').map(Number),rows=attDays[`${b}|${y}`];
@@ -627,10 +637,12 @@ function kpiEditsOf(empId,mk){return((getMonthData(mk).kpiEdit||{})[empId])||{}}
 function kpiBranchesOf(empId,mk){
   if(!isStaff())return[state.branch];
   const act=e=>e.id===empId&&(!e.leftMk||mkOrd(e.leftMk)>=mkOrd(mk));
-  return[state.branch,...Object.keys(branchData||{}).filter(b=>b!==state.branch&&(branchData[b].employees||[]).some(act))];
+  const here=e=>act(e)&&countsInBranch(e,mk);
+  const bs=[state.branch,...Object.keys(branchData||{}).filter(b=>b!==state.branch)].filter(b=>withBranch(b,()=>(branchData[b]?.employees||employees||[]).some(here)));
+  return bs.length?bs:[state.branch];
 }
 function kpiRaw(empId,mk){
-  const md=getMonthData(mk),n=employees.length||1;
+  const md=getMonthData(mk),n=countedEmps(mk).length||1;
   const totalHours=Object.values(md.hours||{}).reduce((s,h)=>s+h,0)||1,totalES=Object.values(md.empSales||{}).reduce((s,v)=>s+v,0)||1;
   const att=getAttData(empId,mk);
   return{b:state.branch,h:md.hours[empId]||0,hShare:((md.hours[empId]||0)/totalHours)*n,hAvg:totalHours/n,
@@ -873,9 +885,9 @@ function allMonthKeys(){
 }
 function empMonthStats(emp,mk){
   const bd=kpiBreakdown(emp.id,mk),md=getMonthData(mk),commData=calcCommission(md.sales||0,mk),hrs=(md.hours||{})[emp.id]||0,sal=calcSalary(emp,hrs);
-  const comm=emp.commPct>0?commData.pool*(emp.commPct/100):0,{total:bt}=getEmpBonuses(emp.id,mk),{total:pt}=getEmpPenalties(emp.id,mk);
+  const comm=emp.commPct>0&&countsInBranch(emp,mk)?commData.pool*(emp.commPct/100):0,{total:bt}=getEmpBonuses(emp.id,mk),{total:pt}=getEmpPenalties(emp.id,mk);
   const a=autoAtt(emp.id,mk),fp=forgotPenalty(emp,a,branchCfg(),isWaived(emp.id,mk)),lp=latePenalty(emp,a,branchCfg(),isWaived(emp.id,mk)),w=getEmpWithdrawals(emp.id,mk),wd=w.total;
-  return{hrs,sal,comm,bt,pt,wd,wdList:w.list.map(x=>({date:x.date,type:x.type,amount:+x.amount,note:x.note||''})),ptManual:pt-fp.amount-lp.amount,forgotWaived:isWaived(emp.id,mk),ptDays:dayPen(emp.id,mk).days,ptDayAmt:dayPen(emp.id,mk).amt,net:sal+comm+bt-pt-wd,kpi:bd.score,kpiBranches:bd.branches,kpiParts:bd.parts.map(({k,l,w,s,auto,why,pts,edit})=>({k,l,w,s,auto,why,pts,edit:edit?{note:edit.note}:null})),att:getAttData(emp.id,mk),empSales:(md.empSales||{})[emp.id]||0,salesPct:salesShare(md,emp.id),commOff:!!commData.off,lateExcused:excusesOf(emp.id,mk).map(x=>({date:x.date,note:x.note||''})),lateWaived:lateWaivedOf(emp.id,mk).map(x=>({date:x.date})),lateFree:lateFreeOf(mk).map(x=>({date:x.date,note:x.note||''})),badges:empBadges(emp.id,mk).map(x=>{const b=badgeOf(x);return{k:b.k,icon:b.icon,name:b.name,desc:b.desc,note:x.note||''}}),commRate:commData.rate,auto:!!a,forgotPen:fp,forgotWaived:fp.waived};
+  return{inBranch:countsInBranch(emp,mk),hrs,sal,comm,bt,pt,wd,wdList:w.list.map(x=>({date:x.date,type:x.type,amount:+x.amount,note:x.note||''})),ptManual:pt-fp.amount-lp.amount,forgotWaived:isWaived(emp.id,mk),ptDays:dayPen(emp.id,mk).days,ptDayAmt:dayPen(emp.id,mk).amt,net:sal+comm+bt-pt-wd,kpi:bd.score,kpiBranches:bd.branches,kpiParts:bd.parts.map(({k,l,w,s,auto,why,pts,edit})=>({k,l,w,s,auto,why,pts,edit:edit?{note:edit.note}:null})),att:getAttData(emp.id,mk),empSales:(md.empSales||{})[emp.id]||0,salesPct:salesShare(md,emp.id),commOff:!!commData.off,lateExcused:excusesOf(emp.id,mk).map(x=>({date:x.date,note:x.note||''})),lateWaived:lateWaivedOf(emp.id,mk).map(x=>({date:x.date})),lateFree:lateFreeOf(mk).map(x=>({date:x.date,note:x.note||''})),badges:empBadges(emp.id,mk).map(x=>{const b=badgeOf(x);return{k:b.k,icon:b.icon,name:b.name,desc:b.desc,note:x.note||''}}),commRate:commData.rate,auto:!!a,forgotPen:fp,forgotWaived:fp.waived};
 }
 // employee's share of the branch's total sales for the month (0 when the employee has no sales entered)
 function salesShare(md,empId){const es=(md.empSales||{})[empId]||0,tot=+md.sales||0;return es>0&&tot>0?Math.round(es/tot*1000)/10:0}
@@ -886,7 +898,7 @@ function buildEmpView(empId){
   return{emp:{id:e.id,name:e.name,role:e.role,shift:e.shift,canUploadPhoto:!!e.canUploadPhoto,noGeo:!!e.noGeo,noLatePen:!!e.noLatePen,fixedBonus:e.fixedBonus||0,hourRate:e.hourRate,scheduledTime:e.scheduledTime,branch:state.branch,branchName:branchName(state.branch),cfg:branchCfg()},months,missions:ms,messages:messages.filter(m=>m.to===empId)};
 }
 function lbBadges(empId,mk){return empBadges(empId,mk).map(x=>{const b=badgeOf(x);return{icon:b.icon,name:b.name}})}
-function buildLeaderboard(){const out={};allMonthKeys().forEach(mk=>{out[mk]=employees.map(e=>({id:e.id,name:e.name,role:e.role,kpi:getKPI(e.id,mk),badges:lbBadges(e.id,mk)}))});return out}
+function buildLeaderboard(){const out={};allMonthKeys().forEach(mk=>{out[mk]=countedEmps(mk).map(e=>({id:e.id,name:e.name,role:e.role,kpi:getKPI(e.id,mk),badges:lbBadges(e.id,mk)}))});return out}
 async function publishEmpViews(){
   const rows=[],cur=state.branch;
   const add=(id,b,obj)=>{const s=stableStr(obj);if(s!==_viewSynced[id])rows.push({id,b,s})};
@@ -944,14 +956,16 @@ function prevMonthKeys(mk,n){const[y,m]=mk.split('-').map(Number);return Array.f
 function taskBalanceCard(mk){
   const rows=taskCounts(mk);if(!rows.length)return'';
   const last3={};prevMonthKeys(mk,3).forEach(k=>taskCounts(k).forEach(c=>{last3[c.id]=(last3[c.id]||0)+c.total}));
-  const tot=rows.reduce((t,c)=>t+c.total,0),avg=tot/rows.length,max=Math.max(1,...rows.map(c=>c.total));
-  const tag=c=>!tot?'':c.total===0?'<span class="badge badge-red">مفيش مهام</span>':c.total<avg*0.6?'<span class="badge badge-gold">⬇️ أقل من المتوسط</span>':c.total>avg*1.5&&c.total-avg>=2?'<span class="badge badge-blue">⬆️ أكتر من المتوسط</span>':'';
-  const low=rows.slice().sort((a,b)=>a.total-b.total||(last3[a.id]||0)-(last3[b.id]||0))[0];
-  const sorted=rows.slice().sort((a,b)=>b.total-a.total||a.name.localeCompare(b.name,'ar'));
-  return`<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>📊 عدّاد المهام — ${MONTHS_AR[state.month]} ${state.year}</h3><span class="badge badge-gray">${tasksTxt(tot)} · متوسط ${fmtNum(avg,1)} لكل موظف</span></div>
+  // only employees who take tasks (this month or in the last 3 months) share the average; the others are listed apart
+  const takers=rows.filter(c=>c.total>0||last3[c.id]>0),tot=rows.reduce((t,c)=>t+c.total,0),avg=takers.length?tot/takers.length:0,max=Math.max(1,...rows.map(c=>c.total));
+  const isTaker=c=>takers.includes(c);
+  const tag=c=>!isTaker(c)?'<span class="badge badge-gray">لا يأخذ مهام</span>':!tot?'':c.total===0?'<span class="badge badge-red">مفيش مهام لسه</span>':c.total<avg*0.6?'<span class="badge badge-gold">⬇️ أقل من المتوسط</span>':c.total>avg*1.5&&c.total-avg>=2?'<span class="badge badge-blue">⬆️ أكتر من المتوسط</span>':'';
+  const low=takers.slice().sort((a,b)=>a.total-b.total||(last3[a.id]||0)-(last3[b.id]||0))[0];
+  const sorted=rows.slice().sort((a,b)=>isTaker(b)-isTaker(a)||b.total-a.total||a.name.localeCompare(b.name,'ar'));
+  return`<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>📊 عدّاد المهام — ${MONTHS_AR[state.month]} ${state.year}</h3><span class="badge badge-gray">${tasksTxt(tot)} · متوسط ${fmtNum(avg,1)} لكل موظف${takers.length<rows.length?` (${takers.length} بياخدوا مهام)`:''}</span></div>
     <p style="color:var(--text2);font-size:12px;margin-bottom:10px">كام مهمة خد كل موظف الشهر ده وكام أنجز — علشان التوزيع يبقى عادل.${tot&&low?` 💡 الأقل مهام دلوقتي: <strong>${esc(low.name)}</strong> (${low.total}).`:''}</p>
     <div class="table-wrap"><table><thead><tr><th>الموظف</th><th>المهام</th><th style="min-width:110px"></th><th>✅ أنجز</th><th>⏳ متأخرة</th><th>🔄 جارية</th><th>نسبة الإنجاز</th><th>متوسط التقييم</th><th>آخر 3 شهور</th></tr></thead><tbody>
-    ${sorted.map(c=>`<tr><td style="font-weight:700;white-space:nowrap">${esc(c.name)} ${tag(c)}</td><td style="font-weight:800;font-size:15px">${c.total}</td>
+    ${sorted.map(c=>`<tr${isTaker(c)?'':' style="opacity:.55"'}><td style="font-weight:700;white-space:nowrap">${esc(c.name)} ${tag(c)}</td><td style="font-weight:800;font-size:15px">${c.total}</td>
       <td><div style="height:8px;background:var(--bg3);border-radius:6px;overflow:hidden"><div style="height:100%;width:${Math.round(c.total/max*100)}%;background:var(--accent);border-radius:6px"></div></div></td>
       <td style="color:var(--success);font-weight:700">${c.done}</td><td style="color:${c.late?'var(--danger)':'var(--text3)'};font-weight:700">${c.late}</td><td>${c.open}</td>
       <td>${c.total?`<strong>${c.pct}%</strong>`:'—'}</td><td>${c.avg!=null?c.avg+'/100':'—'}</td><td style="color:var(--text2)">${last3[c.id]||0}</td></tr>`).join('')}
@@ -959,7 +973,7 @@ function taskBalanceCard(mk){
 }
 function empMessages(empId){if(isStaff())return messages.filter(m=>m.to===empId);const own=myView?.messages||[];return _inOtherView?own:own.concat(...Object.values(myOtherViews||{}).map(v=>v.messages||[]))}
 function rankedFor(mk){
-  const list=isStaff()?employees.map(e=>({id:e.id,name:e.name,role:e.role,kpi:getKPI(e.id,mk)})):[...((leaderboardView||{})[mk]||[])];
+  const list=isStaff()?countedEmps(mk).map(e=>({id:e.id,name:e.name,role:e.role,kpi:getKPI(e.id,mk)})):[...((leaderboardView||{})[mk]||[])];
   return list.sort((a,b)=>b.kpi-a.kpi);
 }
 
@@ -1370,7 +1384,7 @@ function renderDashboard(){
   const totalSal=employees.reduce((s,e)=>s+calcSalary(e,md.hours[e.id]||0),0);
   const target=getMonthTarget();
   const salesPct=target>0?Math.min(100,((md.sales||0)/target)*100):0;
-  const top=[...employees].map(e=>({e,kpi:getKPI(e.id,mk)})).sort((a,b)=>b.kpi-a.kpi).slice(0,5);
+  const top=countedEmps(mk).map(e=>({e,kpi:getKPI(e.id,mk)})).sort((a,b)=>b.kpi-a.kpi).slice(0,5);
   const pendingMissions=(missions[mk]||[]).filter(m=>m.completed&&m.score===undefined).length;
   return`${branchComparisonCard()}
   <div class="grid-4" style="margin-bottom:20px">
@@ -1397,7 +1411,7 @@ function renderDashboard(){
   </div>
   <div class="card"><div class="section-header"><h3>👥 نظرة عامة على الموظفين</h3></div>
     <div class="table-wrap"><table><thead><tr><th>الموظف</th><th>الوردية</th><th>الساعات</th><th>مبيعاته</th>${isOwner()?'<th>الراتب</th>':''}<th>KPI</th></tr></thead>
-    <tbody>${employees.map(e=>{const hrs=md.hours[e.id]||0,empS=(md.empSales||{})[e.id]||0,sal=calcSalary(e,hrs),k=getKPI(e.id,mk);return`<tr><td><div style="font-weight:700">${e.name}</div><div style="font-size:11px;color:var(--text2)">${e.role}</div></td><td><span class="badge badge-blue">${e.shift}</span></td><td>${fmtNum(hrs,1)}</td><td style="color:var(--gold2)">${empS>0?fmtNum(empS)+' ج.م':'—'}</td>${isOwner()?`<td style="font-weight:600">${fmtNum(sal)} ج.م</td>`:''}<td><div style="display:flex;align-items:center;gap:8px"><div class="kpi-bar" style="width:56px"><div class="kpi-fill" style="width:${k}%;background:${kpiColor(k)}"></div></div><span style="font-weight:800;color:${kpiColor(k)};min-width:26px">${k}</span></div></td></tr>`}).join('')}</tbody></table></div>
+    <tbody>${countedEmps(mk).map(e=>{const hrs=md.hours[e.id]||0,empS=(md.empSales||{})[e.id]||0,sal=calcSalary(e,hrs),k=getKPI(e.id,mk);return`<tr><td><div style="font-weight:700">${e.name}</div><div style="font-size:11px;color:var(--text2)">${e.role}</div></td><td><span class="badge badge-blue">${e.shift}</span></td><td>${fmtNum(hrs,1)}</td><td style="color:var(--gold2)">${empS>0?fmtNum(empS)+' ج.م':'—'}</td>${isOwner()?`<td style="font-weight:600">${fmtNum(sal)} ج.م</td>`:''}<td><div style="display:flex;align-items:center;gap:8px"><div class="kpi-bar" style="width:56px"><div class="kpi-fill" style="width:${k}%;background:${kpiColor(k)}"></div></div><span style="font-weight:800;color:${kpiColor(k)};min-width:26px">${k}</span></div></td></tr>`}).join('')}</tbody></table></div>
   </div>`;
 }
 
@@ -1432,7 +1446,7 @@ function renderMonthly(){
 function payrollRows(mk=monthKey()){
   const md=getMonthData(mk),commData=calcCommission(md.sales||0,mk);
   const list=mk===monthKey()?employees:(employeesAll||[]).filter(e=>!e.leftMk||mkOrd(e.leftMk)>=mkOrd(mk));
-  return{md,commData,rows:list.map(e=>{const hrs=md.hours[e.id]||0,sal=calcSalary(e,hrs),comm=e.commPct>0?commData.pool*(e.commPct/100):0,{total:bt}=getEmpBonuses(e.id,mk),{total:pt}=getEmpPenalties(e.id,mk),{total:wd}=getEmpWithdrawals(e.id,mk),net=sal+comm+bt-pt-wd,dp=dayPen(e.id,mk);return{e,hrs,sal,comm,bt,pt,wd,net,ptDays:dp.days,ptDayAmt:dp.amt}})};
+  return{md,commData,rows:list.map(e=>{const hrs=md.hours[e.id]||0,sal=calcSalary(e,hrs),comm=e.commPct>0&&countsInBranch(e,mk)?commData.pool*(e.commPct/100):0,{total:bt}=getEmpBonuses(e.id,mk),{total:pt}=getEmpPenalties(e.id,mk),{total:wd}=getEmpWithdrawals(e.id,mk),net=sal+comm+bt-pt-wd,dp=dayPen(e.id,mk);return{e,hrs,sal,comm,bt,pt,wd,net,ptDays:dp.days,ptDayAmt:dp.amt}}).filter(r=>countsInBranch(r.e,mk)||r.bt||r.pt||r.wd)}; // a second-branch record with nothing in this month is not listed
 }
 // ══ SALARIES ARE FOR OWNERS ONLY ══ Supervisors never see salary money (rates, salaries, commission, bonuses,
 // deductions in EGP): pages with money are owner-only, and lateness / forgotten check-outs are shown in days.
@@ -1480,7 +1494,7 @@ function renderPayroll(){
     <div class="stat-card"><span class="sc-icon">💰</span><div class="sc-label">إجمالي الرواتب</div><div class="sc-val" style="color:var(--gold2)">${fmtNum(grand)} ج.م</div></div>
     <div class="stat-card"><span class="sc-icon">📈</span><div class="sc-label">مجمع العمولة</div><div class="sc-val" style="color:var(--success)">${fmtNum(commData.pool)} ج.م</div></div>
     <div class="stat-card"><span class="sc-icon">💹</span><div class="sc-label">المبيعات</div><div class="sc-val">${fmtNum(md.sales||0)} ج.م</div></div>
-    <div class="stat-card"><span class="sc-icon">👥</span><div class="sc-label">عدد الموظفين</div><div class="sc-val">${employees.length}</div></div>
+    <div class="stat-card"><span class="sc-icon">👥</span><div class="sc-label">عدد الموظفين</div><div class="sc-val">${countedEmps(mk).length}</div></div>
   </div>
   <div class="card no-print" style="margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap">
     <button class="btn btn-ghost" id="print-payroll-btn">🖨️ طباعة كشف الرواتب</button>
@@ -1506,7 +1520,7 @@ function renderCommission(){
   </div>
   <div class="card"><h3 style="margin-bottom:16px">توزيع العمولة على الموظفين</h3>
     <div class="table-wrap"><table><thead><tr><th>الموظف</th><th>نسبته %</th><th>عمولة الآن</th>${tl.map(t=>`<th>عند ${t.rate}%</th>`).join('')}</tr></thead>
-    <tbody>${employees.filter(e=>e.commPct>0).map(e=>{const c=commData.pool*(e.commPct/100);return`<tr><td style="font-weight:700">${e.name}</td><td><span class="badge badge-gold">${e.commPct}%</span></td><td style="font-weight:800;color:${c>0?'var(--gold2)':'var(--text3)'}">${c>0?fmtNum(c,2)+' ج.م':'—'}</td>${tl.map((t,i)=>`<td style="color:${i===tl.length-1?'var(--success)':'var(--text2)'};${i===tl.length-1?'font-weight:700':''}">${fmtNum(t.min*t.rate/100*(e.commPct/100),0)} ج.م</td>`).join('')}</tr>`}).join('')}</tbody></table></div>
+    <tbody>${countedEmps().filter(e=>e.commPct>0).map(e=>{const c=commData.pool*(e.commPct/100);return`<tr><td style="font-weight:700">${e.name}</td><td><span class="badge badge-gold">${e.commPct}%</span></td><td style="font-weight:800;color:${c>0?'var(--gold2)':'var(--text3)'}">${c>0?fmtNum(c,2)+' ج.م':'—'}</td>${tl.map((t,i)=>`<td style="color:${i===tl.length-1?'var(--success)':'var(--text2)'};${i===tl.length-1?'font-weight:700':''}">${fmtNum(t.min*t.rate/100*(e.commPct/100),0)} ج.م</td>`).join('')}</tr>`}).join('')}</tbody></table></div>
   </div>`;
 }
 
@@ -1641,14 +1655,14 @@ function renderKPI(){
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><span style="font-size:13px;color:var(--text2)">المجموع: <strong id="kpi-weight-total" style="color:${totalW===100?'var(--success)':'var(--danger)'}">${totalW}%</strong> ${totalW!==100?'⚠️ يجب أن يساوي 100%':''}</span></div></div>
   <div class="card"><div class="section-header"><h3>📊 درجات KPI التلقائية — ${MONTHS_AR[state.month]} ${state.year}</h3></div>
     <div class="table-wrap"><table><thead><tr><th>الموظف</th><th>الدرجة</th><th>التصنيف</th><th>مبيعاته</th><th>التأخير الكلي</th><th>شريط الأداء</th><th></th></tr></thead>
-    <tbody>${employees.map(e=>{const score=getKPI(e.id,mk),att=getAttData(e.id,mk),mdx=getMonthData(),empS=(mdx.empSales||{})[e.id]||0,lateH=att.lateHours+(att.lateMinutes/60);return`<tr><td style="font-weight:700">${e.name}</td><td style="font-size:22px;font-weight:800;color:${kpiColor(score)}">${score}</td><td><span class="badge" style="background:${kpiColor(score)}22;color:${kpiColor(score)}">${kpiLabel(score)}</span></td><td style="color:var(--gold2)">${empS>0?fmtNum(empS)+' ج.م':'—'}</td><td style="color:${lateH>30?'var(--danger)':lateH>15?'var(--warn)':'var(--success)'}">${att.lateHours}س ${att.lateMinutes}د</td><td style="min-width:120px"><div class="kpi-bar"><div class="kpi-fill" style="width:${score}%;background:${kpiColor(score)}"></div></div></td><td style="white-space:nowrap"><button class="btn btn-ghost btn-sm" data-kpi-detail="${esc(e.id)}">🔍 تفاصيل</button>${Object.keys(kpiEditsOf(e.id,mk)).length?' <span class="badge badge-gold" title="فيها جزء معدّل يدوياً">✏️</span>':''}</td></tr>`}).join('')}</tbody></table></div>
+    <tbody>${countedEmps(mk).map(e=>{const score=getKPI(e.id,mk),att=getAttData(e.id,mk),mdx=getMonthData(),empS=(mdx.empSales||{})[e.id]||0,lateH=att.lateHours+(att.lateMinutes/60);return`<tr><td style="font-weight:700">${e.name}</td><td style="font-size:22px;font-weight:800;color:${kpiColor(score)}">${score}</td><td><span class="badge" style="background:${kpiColor(score)}22;color:${kpiColor(score)}">${kpiLabel(score)}</span></td><td style="color:var(--gold2)">${empS>0?fmtNum(empS)+' ج.م':'—'}</td><td style="color:${lateH>30?'var(--danger)':lateH>15?'var(--warn)':'var(--success)'}">${att.lateHours}س ${att.lateMinutes}د</td><td style="min-width:120px"><div class="kpi-bar"><div class="kpi-fill" style="width:${score}%;background:${kpiColor(score)}"></div></div></td><td style="white-space:nowrap"><button class="btn btn-ghost btn-sm" data-kpi-detail="${esc(e.id)}">🔍 تفاصيل</button>${Object.keys(kpiEditsOf(e.id,mk)).length?' <span class="badge badge-gold" title="فيها جزء معدّل يدوياً">✏️</span>':''}</td></tr>`}).join('')}</tbody></table></div>
   </div>`;
 }
 
 function renderLeaderboard(){
   const mk=monthKey(); // salaries are not shown on the leaderboard
   const ranked=isStaff()
-    ?[...employees].map(e=>({e,kpiScore:getKPI(e.id,mk),badges:lbBadges(e.id,mk)})).sort((a,b)=>b.kpiScore-a.kpiScore)
+    ?countedEmps(mk).map(e=>({e,kpiScore:getKPI(e.id,mk),badges:lbBadges(e.id,mk)})).sort((a,b)=>b.kpiScore-a.kpiScore)
     :rankedFor(mk).map(r=>({e:r,kpiScore:r.kpi,badges:r.badges||[]}));
   if(!ranked.length)return`<div class="card" style="text-align:center;color:var(--text3);padding:40px">لا توجد بيانات لهذا الشهر بعد</div>`;
   const top3=ranked.slice(0,3);
@@ -1667,10 +1681,10 @@ function renderInsights(){
   else if(commOn())insights.push({t:'success',icon:'✅',title:'تم تحقيق حد العمولة',body:`${fmtNum(md.sales)} ج.م — ${commData.rate}% — مجمع ${fmtNum(commData.pool,2)} ج.م`});
   if(md.np&&totalSal>0){const r=totalSal/md.np*100;if(r>35)insights.push({t:'warn',icon:'💸',title:`تكلفة العمالة مرتفعة — ${r.toFixed(1)}%`,body:'تكلفة العمالة تتجاوز 35% من صافي الربح'});else insights.push({t:'success',icon:'💰',title:`تكلفة العمالة معقولة — ${r.toFixed(1)}%`,body:'نسبة صحية من صافي الربح'})}
   const target=getMonthTarget();if(target>0&&(md.sales||0)>0){const pct=((md.sales||0)/target*100);insights.push({t:pct>=100?'success':'warn',icon:pct>=100?'🎯':'📊',title:`تحقيق الهدف: ${pct.toFixed(1)}%`,body:`${fmtNum(md.sales||0)} من أصل ${fmtNum(target)} ج.م`})}
-  const top=[...employees].sort((a,b)=>getKPI(b.id,mk)-getKPI(a.id,mk))[0];
+  const top=countedEmps(mk).sort((a,b)=>getKPI(b.id,mk)-getKPI(a.id,mk))[0];
   if(top)insights.push({t:'info',icon:'🏆',title:`أفضل أداء — ${top.name}`,body:`KPI: ${getKPI(top.id,mk)} — ${kpiLabel(getKPI(top.id,mk))}`});
-  const low=employees.filter(e=>getKPI(e.id,mk)<60);if(low.length)insights.push({t:'warn',icon:'📉',title:`${low.length} موظف يحتاج تحسين في الأداء`,body:low.map(e=>e.name).join('، ')});
-  const highLate=employees.filter(e=>{const a=getAttData(e.id,mk);return(a.lateHours+(a.lateMinutes/60))>30});if(highLate.length)insights.push({t:'warn',icon:'⏰',title:`${highLate.length} موظف تأخيرهم يتجاوز 30 ساعة`,body:highLate.map(e=>e.name).join('، ')});
+  const low=countedEmps(mk).filter(e=>getKPI(e.id,mk)<60);if(low.length)insights.push({t:'warn',icon:'📉',title:`${low.length} موظف يحتاج تحسين في الأداء`,body:low.map(e=>e.name).join('، ')});
+  const highLate=countedEmps(mk).filter(e=>{const a=getAttData(e.id,mk);return(a.lateHours+(a.lateMinutes/60))>30});if(highLate.length)insights.push({t:'warn',icon:'⏰',title:`${highLate.length} موظف تأخيرهم يتجاوز 30 ساعة`,body:highLate.map(e=>e.name).join('، ')});
   const pending=(missions[mk]||[]).filter(m=>m.completed&&m.score===undefined);if(pending.length)insights.push({t:'warn',icon:'🎯',title:`${pending.length} مهمة تنتظر التقييم`,body:'يرجى مراجعة المهام المكتملة وتقييمها'});
   return`<div style="display:flex;flex-direction:column;gap:12px">${insights.map(ins=>`<div class="card" style="border-right:4px solid ${ins.t==='success'?'var(--success)':ins.t==='warn'?'var(--warn)':'var(--accent)'}"><div style="display:flex;gap:14px;align-items:center"><div style="font-size:28px">${ins.icon}</div><div><div style="font-weight:800;font-size:14px;margin-bottom:3px">${ins.title}</div><div style="font-size:13px;color:var(--text2)">${ins.body}</div></div></div></div>`).join('')}</div>`;
 }
@@ -1768,7 +1782,7 @@ function renderMyPerformance(){
   return renderMyPerfFor(empId);
 }
 function renderMyPerfFor(empId){
-  const others=!isStaff()&&!_inOtherView&&empId===state.user?.empId?Object.values(myOtherViews||{}).filter(v=>v&&v.emp):[];
+  const mk0=monthKey(),others=!isStaff()&&!_inOtherView&&empId===state.user?.empId?Object.values(myOtherViews||{}).filter(v=>{if(!v||!v.emp)return false;const m=v.months?.[mk0];return!m||m.inBranch!==false||m.bt||m.pt||m.wd}):[]; // a branch he did not work in this month is not shown
   if(!others.length)return renderMyPerfOne(empId);
   const mk=monthKey(),parts=[{v:myView,html:renderMyPerfOne(empId,true),net:(empStats(empId,mk)||{}).net||0}];
   others.forEach(v=>withEmpView(v,()=>parts.push({v,html:renderMyPerfOne(empId,true),net:(empStats(empId,mk)||{}).net||0})));
@@ -2784,7 +2798,7 @@ function bindEvents(){
   document.getElementById('export-payroll-btn')?.addEventListener('click',()=>{
     const md=getMonthData(),commData=calcCommission(md.sales||0),mk=monthKey();
     let csv='الموظف,الدور,الساعات,الراتب,العمولة,المكافآت,الجزاءات,المسحوبات,الصافي\n';
-    employees.forEach(e=>{const hrs=md.hours[e.id]||0,sal=calcSalary(e,hrs),comm=e.commPct>0?commData.pool*(e.commPct/100):0,{total:bt}=getEmpBonuses(e.id,mk),{total:pt}=getEmpPenalties(e.id,mk),{total:wd}=getEmpWithdrawals(e.id,mk),net=sal+comm+bt-pt-wd;csv+=`${e.name},${e.role},${hrs},${sal.toFixed(2)},${comm.toFixed(2)},${bt},${pt},${wd},${net.toFixed(2)}\n`});
+    payrollRows(mk).rows.forEach(({e,hrs,sal,comm,bt,pt,wd,net})=>{csv+=`${e.name},${e.role},${hrs},${sal.toFixed(2)},${comm.toFixed(2)},${bt},${pt},${wd},${net.toFixed(2)}\n`});
     const a=document.createElement('a');a.href='data:text/csv;charset=utf-8,\uFEFF'+encodeURIComponent(csv);a.download=`payroll_${monthKey()}.csv`;a.click();
     showToast('تم التصدير ✓');
   });
