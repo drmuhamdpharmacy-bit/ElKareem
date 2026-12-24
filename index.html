@@ -851,9 +851,9 @@ function empMonthStats(emp,mk){
 function salesShare(md,empId){const es=(md.empSales||{})[empId]||0,tot=+md.sales||0;return es>0&&tot>0?Math.round(es/tot*1000)/10:0}
 function buildEmpView(empId){
   const e=employees.find(x=>x.id===empId);
-  const months={};allMonthKeys().forEach(mk=>{months[mk]=empMonthStats(e,mk)});
+  const months={};allMonthKeys().forEach(mk=>{const{salesPct,commRate,...m}=empMonthStats(e,mk);months[mk]=m}); // percentages stay with the owner
   const ms={};Object.entries(missions||{}).forEach(([mk,arr])=>{const mine=(arr||[]).filter(m=>m.empId===empId);if(mine.length)ms[mk]=mine});
-  return{emp:{id:e.id,name:e.name,role:e.role,shift:e.shift,commPct:e.commPct,canUploadPhoto:!!e.canUploadPhoto,noGeo:!!e.noGeo,noLatePen:!!e.noLatePen,fixedBonus:e.fixedBonus||0,hourRate:e.hourRate,scheduledTime:e.scheduledTime,branch:state.branch,branchName:branchName(state.branch),cfg:branchCfg()},months,missions:ms,messages:messages.filter(m=>m.to===empId)};
+  return{emp:{id:e.id,name:e.name,role:e.role,shift:e.shift,canUploadPhoto:!!e.canUploadPhoto,noGeo:!!e.noGeo,noLatePen:!!e.noLatePen,fixedBonus:e.fixedBonus||0,hourRate:e.hourRate,scheduledTime:e.scheduledTime,branch:state.branch,branchName:branchName(state.branch),cfg:branchCfg()},months,missions:ms,messages:messages.filter(m=>m.to===empId)};
 }
 function lbBadges(empId,mk){return empBadges(empId,mk).map(x=>{const b=badgeOf(x);return{icon:b.icon,name:b.name}})}
 function buildLeaderboard(){const out={};allMonthKeys().forEach(mk=>{out[mk]=employees.map(e=>({id:e.id,name:e.name,role:e.role,kpi:getKPI(e.id,mk),badges:lbBadges(e.id,mk)}))});return out}
@@ -1319,10 +1319,10 @@ function renderMonthly(){
     <tbody>${employees.map(e=>{const hrs=md.hours[e.id]||0,au=!!autoAtt(e.id,monthKey());return`<tr><td style="font-weight:700">${e.name}</td><td><span class="badge badge-blue">${e.shift}</span></td><td><input type="number" class="hours-inp" data-id="${e.id}" value="${hrs}" style="width:100px" step="0.01"${au?' disabled title="محسوبة تلقائياً من الحضور"':''}>${au?' <span class="badge badge-green">⏱️ تلقائي</span>':''}</td>${isOwner()?`<td style="color:var(--gold2);font-weight:700">${fmtNum(calcSalary(e,hrs),2)} ج.م</td>`:''}</tr>`}).join('')}</tbody></table></div></div>
   <div class="card"><div class="section-header"><h3>💹 مبيعات كل موظف</h3><button class="btn btn-success" id="save-emp-sales-btn">💾 حفظ</button></div>
     <p style="color:var(--text2);font-size:12px;margin-bottom:14px">تؤثر على درجة KPI لكل موظف.</p>
-    <div class="table-wrap"><table><thead><tr><th>الموظف</th><th>مبيعات الشهر (ج.م)</th><th>% من مبيعات الفرع</th></tr></thead>
-    <tbody>${(()=>{const empS=md.empSales||{},brT=+md.sales||0;return employees.map(e=>{const s=empS[e.id]||0;return`<tr><td style="font-weight:700">${e.name}</td><td><input type="number" class="emp-sales-inp" data-id="${e.id}" value="${s}" style="width:140px"></td><td style="color:var(--accent3);font-weight:700">${s>0&&brT>0?((s/brT)*100).toFixed(1)+'%':'—'}</td></tr>`}).join('')})()}</tbody></table></div>
-    ${+md.sales>0?'':'<p style="color:var(--warn);font-size:12px;margin-top:8px">⚠️ أدخل «المبيعات الإجمالية» للفرع (أو المبيعات اليومية) لتظهر النسبة.</p>'}
-    <div style="margin-top:12px;padding:10px 14px;background:var(--bg3);border-radius:8px;font-size:13px;color:var(--text2)">إجمالي مبيعات الموظفين: <strong style="color:var(--gold2)">${fmtNum(Object.values(getMonthData().empSales||{}).reduce((s,v)=>s+v,0))} ج.م</strong>${+md.sales>0?` — ${(Object.values(getMonthData().empSales||{}).reduce((s,v)=>s+v,0)/md.sales*100).toFixed(1)}% من مبيعات الفرع (${fmtNum(md.sales)} ج.م)`:''}</div>
+    <div class="table-wrap"><table><thead><tr><th>الموظف</th><th>مبيعات الشهر (ج.م)</th>${isOwner()?'<th>% من مبيعات الفرع</th>':''}</tr></thead>
+    <tbody>${(()=>{const empS=md.empSales||{},brT=+md.sales||0;return employees.map(e=>{const s=empS[e.id]||0;return`<tr><td style="font-weight:700">${e.name}</td><td><input type="number" class="emp-sales-inp" data-id="${e.id}" value="${s}" style="width:140px"></td>${isOwner()?`<td style="color:var(--accent3);font-weight:700">${s>0&&brT>0?((s/brT)*100).toFixed(1)+'%':'—'}</td>`:''}</tr>`}).join('')})()}</tbody></table></div>
+    ${+md.sales>0||!isOwner()?'':'<p style="color:var(--warn);font-size:12px;margin-top:8px">⚠️ أدخل «المبيعات الإجمالية» للفرع (أو المبيعات اليومية) لتظهر النسبة.</p>'}
+    <div style="margin-top:12px;padding:10px 14px;background:var(--bg3);border-radius:8px;font-size:13px;color:var(--text2)">إجمالي مبيعات الموظفين: <strong style="color:var(--gold2)">${fmtNum(Object.values(getMonthData().empSales||{}).reduce((s,v)=>s+v,0))} ج.م</strong>${+md.sales>0&&isOwner()?` — ${(Object.values(getMonthData().empSales||{}).reduce((s,v)=>s+v,0)/md.sales*100).toFixed(1)}% من مبيعات الفرع (${fmtNum(md.sales)} ج.م)`:''}</div>
   </div>
   ${dailySalesCard()}`;
 }
@@ -1679,7 +1679,7 @@ function renderMyPerfFor(empId){
 }
 function renderMyPerfOne(empId,noCrm){
   const emp=empRecord(empId);if(!emp)return`<div class="card" style="text-align:center;color:var(--text3);padding:40px">لا توجد بيانات بعد — ستظهر بمجرد أن يحفظ المالك بيانات الشهر</div>`+(noCrm?'':CRM.perfCard(empId));
-  const mk=monthKey(),st=empStats(empId,mk),{hrs,sal,comm,bt,pt,net,att,empSales}=st,kpiScore=st.kpi,wd=st.wd||0,wdList=st.wdList||[],showComm=comm>0.004; // no commission this month → no commission lines at all
+  const mk=monthKey(),st=empStats(empId,mk),{hrs,sal,comm,bt,pt,net,att,empSales}=st,kpiScore=st.kpi,wd=st.wd||0,wdList=st.wdList||[],showComm=comm>0.004,showPct=isOwner()&&!_printingSlip; // no commission this month → no commission lines at all; percentages: owner on screen only
   return`<div style="background:var(--bg3);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:16px;display:flex;align-items:center;gap:14px">
     <div style="width:50px;height:50px;border-radius:50%;color:#fff;background:linear-gradient(135deg,var(--accent),var(--brand));display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:800">${esc(emp.name.charAt(0))}</div>
     <div><div style="font-size:17px;font-weight:800">${esc(emp.name)}</div><div style="font-size:12px;color:var(--text2);margin-top:2px">${esc(emp.role)} — ${esc(emp.shift)}</div><div style="font-size:13px;font-weight:700;color:var(--accent3);margin-top:4px">سعر الساعة ${fmtNum(+emp.hourRate||0)}</div></div>
@@ -1692,7 +1692,7 @@ function renderMyPerfOne(empId,noCrm){
     <div class="stat-card"><div class="sc-label">صافي الراتب</div><div class="sc-val" style="color:var(--gold2);font-size:20px">${fmtNum(net,2)}<span style="font-size:11px"> ج.م</span></div></div>
   </div>
   <div class="grid-2"><div class="card"><h3 style="margin-bottom:16px">📊 درجة KPI</h3><div style="text-align:center;padding:16px"><div style="font-size:64px;font-weight:800;color:${kpiColor(kpiScore)}">${kpiScore}</div><div style="font-size:16px;color:var(--text2);margin-top:4px">${kpiLabel(kpiScore)}</div><div class="kpi-bar" style="margin-top:16px"><div class="kpi-fill" style="width:${kpiScore}%;background:${kpiColor(kpiScore)}"></div></div></div>${(st.kpiParts||[]).length?`<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:700;font-size:13px;color:var(--accent3)">🔍 كيف حُسبت هذه الدرجة؟</summary><div style="margin-top:10px">${kpiPartsTable(st.kpiParts,false)}</div></details>`:''}</div>
-  <div class="card"><h3 style="margin-bottom:14px">📋 ملخص الأداء</h3>${[['سعر الساعة',fmtNum(+emp.hourRate||0)],['الراتب الأساسي',fmtNum(sal,2)+' ج.م'],...(showComm?[['العمولة ('+emp.commPct+'%)',fmtNum(comm,2)+' ج.م']]:[]),...(empSales>0?[['مبيعاتك الشخصية',fmtNum(empSales)+' ج.م'],...(st.salesPct>0?[['نسبتك من إجمالي المبيعات',fmtNum(st.salesPct,1)+'%']]:[])]:[]),['ساعات العمل'+(st.auto?' (تلقائي)':''),fmtNum(hrs,2)+' ساعة'],['أيام الحضور',(att.total||0)+' يوم'],['أيام في الموعد',att.onTime+' يوم'],['أيام متأخر',att.late+' يوم'],['إجمالي التأخير',`${att.lateHours}س ${att.lateMinutes}د`],...(st.auto?[['نسيان الانصراف',`${st.forgotPen?.count||0} مرة (المسموح ${branchCfg().free_forgets})`]]:[]),['المكافآت',sgn(bt,'+')+' ج.م'],['الجزاءات',penShow(pt,st.ptDays,st.ptDayAmt)],['المسحوبات',sgn(wd,'-',2)+' ج.م'],['صافي الراتب',fmtNum(net,2)+' ج.م']].map(([k,v])=>`<div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border);font-size:13px"><span style="color:var(--text2)">${k}</span><span style="font-weight:700">${v}</span></div>`).join('')}</div></div>
+  <div class="card"><h3 style="margin-bottom:14px">📋 ملخص الأداء</h3>${[['سعر الساعة',fmtNum(+emp.hourRate||0)],['الراتب الأساسي',fmtNum(sal,2)+' ج.م'],...(showComm?[['العمولة'+(showPct&&emp.commPct?' ('+emp.commPct+'%)':''),fmtNum(comm,2)+' ج.م']]:[]),...(empSales>0?[['مبيعاتك الشخصية',fmtNum(empSales)+' ج.م'],...(showPct&&st.salesPct>0?[['نسبتك من إجمالي المبيعات',fmtNum(st.salesPct,1)+'%']]:[])]:[]),['ساعات العمل'+(st.auto?' (تلقائي)':''),fmtNum(hrs,2)+' ساعة'],['أيام الحضور',(att.total||0)+' يوم'],['أيام في الموعد',att.onTime+' يوم'],['أيام متأخر',att.late+' يوم'],['إجمالي التأخير',`${att.lateHours}س ${att.lateMinutes}د`],...(st.auto?[['نسيان الانصراف',`${st.forgotPen?.count||0} مرة (المسموح ${branchCfg().free_forgets})`]]:[]),['المكافآت',sgn(bt,'+')+' ج.م'],['الجزاءات',penShow(pt,st.ptDays,st.ptDayAmt)],['المسحوبات',sgn(wd,'-',2)+' ج.م'],['صافي الراتب',fmtNum(net,2)+' ج.م']].map(([k,v])=>`<div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border);font-size:13px"><span style="color:var(--text2)">${k}</span><span style="font-weight:700">${v}</span></div>`).join('')}</div></div>
   ${myBadgesCard(empId,st.badges||[])}
   ${noCrm?'':BALLS.myCard(empId)}
   ${wdList.length?`<div class="card" style="margin-top:16px"><div class="section-header"><h3>🛒 المسحوبات — ${MONTHS_AR[state.month]}</h3><span class="badge badge-red">\u200E-${fmtNum(wd,2)} ج.م</span></div><div class="table-wrap"><table><thead><tr><th>التاريخ</th><th>النوع</th><th>المبلغ</th><th>ملاحظة</th></tr></thead><tbody>${[...wdList].sort((x,y)=>x.date<y.date?-1:1).map(x=>`<tr><td style="white-space:nowrap">${esc(x.date)}</td><td>${esc(x.type)}</td><td style="color:var(--danger);font-weight:700">${fmtNum(x.amount,2)} ج.م</td><td style="font-size:12px;color:var(--text2)">${esc(x.note||'')}</td></tr>`).join('')}</tbody></table></div></div>`:''}`+(noCrm?'':CRM.perfCard(empId));
@@ -2125,6 +2125,7 @@ function renderAudit(){
 // ══════════════════════════════════════════════
 //  PAYSLIP
 // ══════════════════════════════════════════════
+let _printingSlip=false;
 function printPayslip(empId){
   if(!isOwner()&&empId!==state.user.empId)return showToast('كشوف رواتب الموظفين للمالك فقط','error');
   const e=empRecord(empId),mk=monthKey(),st=empStats(empId,mk);if(!e||!st){showToast('لا توجد بيانات','error');return}
@@ -2142,7 +2143,7 @@ function printPayslip(empId){
     .sign div{border-top:1px solid #94a3b8;padding-top:6px;width:40%;text-align:center;font-size:13px}
     @page{size:A4;margin:10mm}@media print{body{padding:0}}</style></head><body>
   <div class="pay-head"><img src="${LOGO_B64}" style="max-height:80px"><div style="text-align:left"><div style="font-size:24px;font-weight:800">كشف راتب</div><div style="color:var(--text2)">${MONTHS_AR[state.month]} ${state.year} (${payRangeLabel()})</div><div style="color:var(--text2)">${esc(branchName(state.branch))}</div></div></div>
-  ${renderMyPerfFor(empId)}${items}
+  ${(()=>{_printingSlip=true;try{return renderMyPerfFor(empId)}finally{_printingSlip=false}})()}${items}
   <div class="sign"><div>توقيع الموظف</div><div>توقيع الإدارة</div></div>
   <script>window.onload=()=>setTimeout(()=>window.print(),500)<\/script></body></html>`);
   w.document.close();
