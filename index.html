@@ -477,9 +477,15 @@ function payRangeLabel(y=state.year,m=state.month){const p=payPeriod(y,m),f=x=>{
 const payRangeHTML=()=>`<span style="font-size:12px;color:var(--text3);font-weight:500"> (${payRangeLabel()})</span>`;
 // Hours: employees who check in with the QR code get their hours calculated automatically;
 // the manual number is only used for employees/months without check-ins.
+// Owner-only hour adjustments: monthlyData[mk].hoursAdj = {empId:[{id,h,date,note,by,at}]} — hours added (+) or removed (−)
+// on top of the check-ins (the check-ins themselves are never changed). The database refuses changes by anyone but an owner.
+function adjSum(l){return(l||[]).reduce((t,x)=>t+(+x.h||0),0)}
+function hoursAdjOf(empId,mk=monthKey()){const l=(((monthlyData[mk]||{}).hoursAdj||{})[empId])||[];return{list:l,total:Math.round(adjSum(l)*100)/100}}
+const fmtAdj=h=>'\u200E'+(h>0?'+':'−')+fmtNum(Math.abs(h),2);
 function getMonthData(mk=monthKey()){
   const d=monthlyData[mk]||{},hours={...(d.hours||{})},rows=attRowsFor(state.branch,mk),p=profitOf(mk);
   if(rows){const by={};rows.forEach(r=>{by[r.emp_id]=(by[r.emp_id]||0)+(r.minutes||0)});Object.entries(by).forEach(([id,m])=>{hours[id]=Math.round(m/60*100)/100})}
+  Object.entries(d.hoursAdj||{}).forEach(([id,l])=>{const t=adjSum(l);if(t)hours[id]=Math.max(0,Math.round(((hours[id]||0)+t)*100)/100)}); // never below 0 // owner's hour adjustments
   return{sales:0,...d,gp:p.gp,np:p.np,hours,empSales:d.empSales||{}};
 }
 // 💹 Gross / net profit — OWNERS ONLY. They are kept in owner_month_figures (only owners can read it),
@@ -540,7 +546,7 @@ async function ensureAtt(force){
 // Until then he is not part of this branch at all, so his KPI and everyone else's are not pulled down.
 function countsInBranch(e,mk=monthKey()){
   if(!e||!e.home||e.home===state.branch)return true;
-  if(((monthlyData[mk]||{}).hours||{})[e.id]>0)return true;
+  if(((monthlyData[mk]||{}).hours||{})[e.id]>0||hoursAdjOf(e.id,mk).total>0)return true;
   const rows=attRowsFor(state.branch,mk);
   return rows==null?false:rows.some(r=>r.emp_id===e.id);
 }
@@ -893,7 +899,8 @@ function empMonthStats(emp,mk){
   const bd=kpiBreakdown(emp.id,mk),md=getMonthData(mk),commData=calcCommission(md.sales||0,mk),hrs=(md.hours||{})[emp.id]||0,sal=calcSalary(emp,hrs);
   const comm=emp.commPct>0&&countsInBranch(emp,mk)?commData.pool*(emp.commPct/100):0,{total:bt}=getEmpBonuses(emp.id,mk),{total:pt}=getEmpPenalties(emp.id,mk);
   const a=autoAtt(emp.id,mk),fp=forgotPenalty(emp,a,branchCfg(),isWaived(emp.id,mk)),lp=latePenalty(emp,a,branchCfg(),isWaived(emp.id,mk)),w=getEmpWithdrawals(emp.id,mk),wd=w.total;
-  return{inBranch:countsInBranch(emp,mk),hrs,sal,comm,bt,pt,wd,wdList:w.list.map(x=>({date:x.date,type:x.type,amount:+x.amount,note:x.note||''})),ptManual:pt-fp.amount-lp.amount,forgotWaived:isWaived(emp.id,mk),ptDays:dayPen(emp.id,mk).days,ptDayAmt:dayPen(emp.id,mk).amt,net:sal+comm+bt-pt-wd,kpi:bd.score,kpiBranches:bd.branches,kpiParts:bd.parts.map(({k,l,w,s,auto,why,pts,edit,off})=>({k,l,w,s,auto,why,pts,edit:edit?{note:edit.note}:null,...(off?{off:true}:{})})),att:getAttData(emp.id,mk),empSales:(md.empSales||{})[emp.id]||0,salesPct:salesShare(md,emp.id),commOff:!!commData.off,lateExcused:excusesOf(emp.id,mk).map(x=>({date:x.date,note:x.note||''})),lateWaived:lateWaivedOf(emp.id,mk).map(x=>({date:x.date})),lateFree:lateFreeOf(mk).map(x=>({date:x.date,note:x.note||''})),badges:empBadges(emp.id,mk).map(x=>{const b=badgeOf(x);return{k:b.k,icon:b.icon,name:b.name,desc:b.desc,note:x.note||''}}),commRate:commData.rate,auto:!!a,forgotPen:fp,forgotWaived:fp.waived};
+  const adj=hoursAdjOf(emp.id,mk);
+  return{inBranch:countsInBranch(emp,mk),hrs,hrsAdj:adj.total,hrsAdjList:adj.list.map(x=>({date:x.date,h:+x.h,note:x.note||''})),sal,comm,bt,pt,wd,wdList:w.list.map(x=>({date:x.date,type:x.type,amount:+x.amount,note:x.note||''})),ptManual:pt-fp.amount-lp.amount,forgotWaived:isWaived(emp.id,mk),ptDays:dayPen(emp.id,mk).days,ptDayAmt:dayPen(emp.id,mk).amt,net:sal+comm+bt-pt-wd,kpi:bd.score,kpiBranches:bd.branches,kpiParts:bd.parts.map(({k,l,w,s,auto,why,pts,edit,off})=>({k,l,w,s,auto,why,pts,edit:edit?{note:edit.note}:null,...(off?{off:true}:{})})),att:getAttData(emp.id,mk),empSales:(md.empSales||{})[emp.id]||0,salesPct:salesShare(md,emp.id),commOff:!!commData.off,lateExcused:excusesOf(emp.id,mk).map(x=>({date:x.date,note:x.note||''})),lateWaived:lateWaivedOf(emp.id,mk).map(x=>({date:x.date})),lateFree:lateFreeOf(mk).map(x=>({date:x.date,note:x.note||''})),badges:empBadges(emp.id,mk).map(x=>{const b=badgeOf(x);return{k:b.k,icon:b.icon,name:b.name,desc:b.desc,note:x.note||''}}),commRate:commData.rate,auto:!!a,forgotPen:fp,forgotWaived:fp.waived};
 }
 // employee's share of the branch's total sales for the month (0 when the employee has no sales entered)
 function salesShare(md,empId){const es=(md.empSales||{})[empId]||0,tot=+md.sales||0;return es>0&&tot>0?Math.round(es/tot*1000)/10:0}
@@ -930,7 +937,7 @@ function empStats(empId,mk){
   const s=myView?.months?.[mk]||{hrs:0,sal:0,comm:0,bt:fb,pt:0,wd:0,wdList:[],ptManual:0,net:fb,kpi:0,att:{onTime:0,late:0,total:0,lateHours:0,lateMinutes:0},empSales:0,commRate:0};
   // Live: hours/attendance straight from this employee's own check-ins
   const e=myView?.emp,a=e&&autoAtt(e.id,mk,state.branch,e);if(!a)return s;
-  const fp=forgotPenalty(e,a,branchCfg(),!!s.forgotWaived),lp=latePenalty(e,a,branchCfg(),!!s.forgotWaived),hrs=a.hrs,sal=((+e.hourRate||0)/26)*hrs,pt=(s.ptManual??s.pt??0)+fp.amount+lp.amount;
+  const fp=forgotPenalty(e,a,branchCfg(),!!s.forgotWaived),lp=latePenalty(e,a,branchCfg(),!!s.forgotWaived),hrs=Math.max(0,Math.round((a.hrs+(+s.hrsAdj||0))*100)/100),sal=((+e.hourRate||0)/26)*hrs,pt=(s.ptManual??s.pt??0)+fp.amount+lp.amount;
   return{...s,hrs,sal,pt,net:sal+(s.comm||0)+(s.bt||0)-pt-(s.wd||0),auto:true,forgotPen:fp,latePen:lp,
     att:{total:a.days,onTime:a.days-a.late,late:a.late,lateHours:Math.floor(a.lateMin/60),lateMinutes:a.lateMin%60,auto:true,forgot:a.forgot+a.fixed,open:a.open}};
 }
@@ -1436,7 +1443,7 @@ function renderMonthly(){
     ${monthlyFiguresHTML(md)}</div>
   <div class="card" style="margin-bottom:16px"><div class="section-header"><h3>⏱️ ساعات العمل الفعلية</h3><button class="btn btn-success" id="save-hours-btn">💾 حفظ الساعات</button></div>
     <div class="table-wrap"><table><thead><tr><th>الموظف</th><th>الوردية</th><th>الساعات الفعلية <span style="font-weight:400">(تلقائي لمن يسجل بالكود)</span></th>${isOwner()?"<th>الراتب المحسوب</th>":""}</tr></thead>
-    <tbody>${employees.map(e=>{const hrs=md.hours[e.id]||0,au=!!autoAtt(e.id,monthKey());return`<tr><td style="font-weight:700">${e.name}</td><td><span class="badge badge-blue">${e.shift}</span></td><td><input type="number" class="hours-inp" data-id="${e.id}" value="${hrs}" style="width:100px" step="0.01"${au?' disabled title="محسوبة تلقائياً من الحضور"':''}>${au?' <span class="badge badge-green">⏱️ تلقائي</span>':''}</td>${isOwner()?`<td style="color:var(--gold2);font-weight:700">${fmtNum(calcSalary(e,hrs),2)} ج.م</td>`:''}</tr>`}).join('')}</tbody></table></div></div>
+    <tbody>${employees.map(e=>{const hrs=Math.round(((md.hours[e.id]||0)-hoursAdjOf(e.id).total)*100)/100,au=!!autoAtt(e.id,monthKey());return`<tr><td style="font-weight:700">${e.name}</td><td><span class="badge badge-blue">${e.shift}</span></td><td><input type="number" class="hours-inp" data-id="${e.id}" value="${hrs}" style="width:100px" step="0.01"${au?' disabled title="محسوبة تلقائياً من الحضور"':''}>${au?' <span class="badge badge-green">⏱️ تلقائي</span>':''}</td>${isOwner()?`<td style="color:var(--gold2);font-weight:700">${fmtNum(calcSalary(e,hrs),2)} ج.م</td>`:''}</tr>`}).join('')}</tbody></table></div></div>
   <div class="card"><div class="section-header"><h3>💹 مبيعات كل موظف</h3><button class="btn btn-success" id="save-emp-sales-btn">💾 حفظ</button></div>
     <p style="color:var(--text2);font-size:12px;margin-bottom:14px">تؤثر على درجة KPI لكل موظف.</p>
     <div class="table-wrap"><table><thead><tr><th>الموظف</th><th>مبيعات الشهر (ج.م)</th>${isOwner()?'<th>% من مبيعات الفرع</th>':''}</tr></thead>
@@ -1602,16 +1609,32 @@ async function loadRangeHours(mine){
     const nameOf=(id,b)=>{const l=b===state.branch?employeesAll:((branchData[b]||{}).employees||[]);return(l.find(e=>e.id===id)||employeesAll.find(e=>e.id===id)||{}).name||id};
     const by={};res.flat().forEach(r=>{const x=by[r.emp_id]||(by[r.emp_id]={id:r.emp_id,name:nameOf(r.emp_id,r._b),days:new Set(),mins:0,forgot:0,open:0,br:{},rows:[]});
       x.days.add(r.day);x.mins+=r.minutes||0;x.forgot+=r.forgot||0;x.open+=r.open||0;x.br[r._b]=(x.br[r._b]||0)+(r.minutes||0);x.rows.push(r)});
+    // owner's hour adjustments whose day falls in the period
+    const inR=d=>d&&d>=R.from&&d<=R.to;
+    bs.forEach(b=>{const lists=isStaff()?Object.values(withBranch(b,()=>monthlyData)||{}).flatMap(md=>Object.entries((md||{}).hoursAdj||{}).flatMap(([id,l])=>(l||[]).map(a=>({...a,id})))):Object.values(((b===state.branch?myView:myOtherViews?.[b])||{}).months||{}).flatMap(m=>(m.hrsAdjList||[]).map(a=>({...a,id:me})));
+      lists.filter(a=>inR(a.date)&&(!mine||a.id===me)).forEach(a=>{const x=by[a.id]||(by[a.id]={id:a.id,name:nameOf(a.id,b),days:new Set(),mins:0,forgot:0,open:0,br:{},rows:[]});const m=(+a.h||0)*60;x.mins+=m;x.adj=(x.adj||0)+(+a.h||0);x.br[b]=(x.br[b]||0)+m})});
     R.res=Object.values(by).map(x=>({...x,days:x.days.size,rows:x.rows.sort((a,b)=>a.day<b.day?-1:a.day>b.day?1:0)})).sort((a,b)=>b.mins-a.mins);R.multi=bs.length>1;R.b=state.branch;
   }catch(e){R.err=errMsg(e)}
   R.loading=false;render();
+}
+// Owner only: add / remove hours for an employee (for a glitch), without touching the check-ins.
+function hoursAdjCard(){
+  if(!isOwner())return'';
+  const mk=monthKey(),all=(monthlyData[mk]||{}).hoursAdj||{},nameOf=id=>(employeesAll.find(e=>e.id===id)||{}).name||id;
+  const items=Object.entries(all).flatMap(([id,l])=>(l||[]).map(x=>({...x,empId:id}))).sort((a,b)=>(a.date||'')<(b.date||'')?1:-1);
+  const per=Object.entries(all).map(([id,l])=>({id,t:Math.round(adjSum(l)*100)/100})).filter(x=>x.t);
+  return`<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>⏱️ تعديل الساعات <span class="badge badge-gray" style="font-size:11px">للمالك فقط</span></h3><button class="btn btn-primary" id="hadj-add">➕ إضافة / خصم ساعات</button></div>
+    <p style="color:var(--text2);font-size:12px;margin-bottom:10px">لو حصل عطل في التسجيل: زوّد أو انقص أي عدد ساعات لموظف في ${MONTHS_AR[state.month]} ${state.year}. بيدخل في ساعاته ومرتبه والـ KPI، ومش بيغيّر أي تسجيل حضور. الموظف بيشوف التعديل والسبب في «حضوري».</p>
+    ${items.length?`${per.length?`<div style="font-size:13px;margin-bottom:8px">${per.map(x=>`<b>${esc(nameOf(x.id))}</b>: <span dir="ltr" style="color:${x.t>0?'var(--success)':'var(--danger)'};font-weight:800">${fmtAdj(x.t)}</span> ساعة`).join(' · ')}</div>`:''}
+      <div class="table-wrap"><table><thead><tr><th>الموظف</th><th>الساعات</th><th>اليوم</th><th>السبب</th><th>بواسطة</th><th></th></tr></thead><tbody>${items.map(x=>`<tr><td style="font-weight:700">${esc(nameOf(x.empId))}</td><td dir="ltr" style="font-weight:800;color:${x.h>0?'var(--success)':'var(--danger)'}">${fmtAdj(+x.h)}</td><td>${x.date?fmtDay(x.date):'—'}</td><td style="font-size:12px">${esc(x.note||'')}</td><td style="font-size:12px;color:var(--text3)">${esc(x.by||'')}</td><td><button class="btn btn-ghost btn-sm" data-hadj-del="${esc(x.empId)}|${esc(x.id)}">🗑️</button></td></tr>`).join('')}</tbody></table></div>`
+      :'<p style="color:var(--text3);font-size:13px">لا توجد تعديلات هذا الشهر.</p>'}</div>`;
 }
 function rangeHoursCard(){
   if(!isStaff())return'';
   const R=rangeHrs||(rangeHrs=rangeDefault());if(R.res&&!R.multi&&R.b!==state.branch)R.res=null;const f=x=>{const[,m,d]=x.split('-');return`${+d}/${+m}`};
   const h2=m=>fmtNum(Math.round(m/60*100)/100,2);
   const body=R.loading?loadingHTML:R.err?`<p style="color:var(--danger)">${esc(R.err)}</p>`:!R.res?`<p style="color:var(--text3);font-size:13px">اختار الفترة واضغط «احسب».</p>`:!R.res.length?`<p style="color:var(--text3)">لا يوجد حضور مسجّل في الفترة دي.</p>`:
-    `<div class="table-wrap"><table><thead><tr><th>الموظف</th><th>أيام الحضور</th><th>ساعات العمل</th><th>المدة</th><th>نسيان الانصراف</th>${R.multi?'<th>حسب الفرع</th>':''}</tr></thead><tbody>${R.res.map(x=>`<tr><td style="font-weight:700">${esc(x.name)}${x.open?' <span class="badge badge-green">🟢 حاضر الآن</span>':''}</td><td>${x.days}</td><td style="font-weight:800;color:var(--brand)">${h2(x.mins)}</td><td>${fmtMins(x.mins)}</td><td style="color:${x.forgot?'var(--warn)':'var(--text2)'}">${x.forgot||'—'}</td>${R.multi?`<td style="font-size:12px">${Object.entries(x.br).map(([b,m])=>`${esc(branchName(b))}: ${h2(m)}`).join('<br>')}</td>`:''}</tr>
+    `<div class="table-wrap"><table><thead><tr><th>الموظف</th><th>أيام الحضور</th><th>ساعات العمل</th><th>المدة</th><th>نسيان الانصراف</th>${R.multi?'<th>حسب الفرع</th>':''}</tr></thead><tbody>${R.res.map(x=>`<tr><td style="font-weight:700">${esc(x.name)}${x.open?' <span class="badge badge-green">🟢 حاضر الآن</span>':''}</td><td>${x.days}</td><td style="font-weight:800;color:var(--brand)">${h2(x.mins)}${x.adj?` <span style="font-size:11px;font-weight:500;color:var(--text3)">(منها تعديل <span dir="ltr">${fmtAdj(x.adj)}</span>)</span>`:''}</td><td>${fmtMins(x.mins)}</td><td style="color:${x.forgot?'var(--warn)':'var(--text2)'}">${x.forgot||'—'}</td>${R.multi?`<td style="font-size:12px">${Object.entries(x.br).map(([b,m])=>`${esc(branchName(b))}: ${h2(m)}`).join('<br>')}</td>`:''}</tr>
       <tr class="day-flags"><td colspan="${R.multi?6:5}"><details><summary style="cursor:pointer;color:var(--accent);font-size:12px;font-weight:700">الأيام (${x.rows.length})</summary><div style="font-size:12px;line-height:1.9;margin-top:4px">${x.rows.map(r=>`${fmtDay(r.day)}${R.multi?' · '+esc(branchName(r._b)):''} — حضور <bdi>${r.first_in?fmtTime(r.first_in):'—'}</bdi> · انصراف <bdi>${r.last_out?fmtTime(r.last_out):'—'}</bdi> — <b>${r.minutes?fmtMins(r.minutes):'—'}</b>${r.forgot?' <span class="badge badge-red">نسي الانصراف</span>':''}`).join('<br>')}</div></details></td></tr>`).join('')}
       <tr style="background:var(--bg3);font-weight:800"><td>الإجمالي (${R.res.length} موظف)</td><td>—</td><td style="color:var(--brand)">${h2(R.res.reduce((s,x)=>s+x.mins,0))}</td><td>${fmtMins(R.res.reduce((s,x)=>s+x.mins,0))}</td><td>${R.res.reduce((s,x)=>s+x.forgot,0)||'—'}</td>${R.multi?'<td></td>':''}</tr></tbody></table></div>`;
   return`<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>📆 ساعات العمل لفترة تختارها${R.res&&!R.loading?` <span style="font-size:12px;color:var(--text3);font-weight:500">(${f(R.from)} – ${f(R.to)})</span>`:''}</h3>${R.res&&R.res.length&&!R.loading?'<button class="btn btn-ghost btn-sm" id="rng-xlsx">📥 Excel</button>':''}</div>
@@ -1627,7 +1650,7 @@ function myRangeCard(){
   if(!state.user?.empId)return'';
   const R=rangeMy||(rangeMy=rangeDefault()),f=x=>{const[,m,d]=x.split('-');return`${+d}/${+m}`},x=R.res&&R.res[0];
   const body=R.loading?loadingHTML:R.err?`<p style="color:var(--danger)">${esc(R.err)}</p>`:!R.res?'':!x?`<p style="color:var(--text3)">مفيش حضور مسجّل في الفترة دي.</p>`:
-    `<div class="stats-row"><div class="stats-row-item"><div class="val">${x.days}</div><div class="lbl">أيام الحضور</div></div><div class="stats-row-item"><div class="val" style="color:var(--brand)">${fmtNum(Math.round(x.mins/60*100)/100,2)}</div><div class="lbl">ساعات العمل (${fmtMins(x.mins)})</div></div><div class="stats-row-item"><div class="val" style="color:${x.forgot?'var(--warn)':'var(--success)'}">${x.forgot}</div><div class="lbl">نسيان الانصراف</div></div></div>
+    `<div class="stats-row"><div class="stats-row-item"><div class="val">${x.days}</div><div class="lbl">أيام الحضور</div></div><div class="stats-row-item"><div class="val" style="color:var(--brand)">${fmtNum(Math.round(x.mins/60*100)/100,2)}</div><div class="lbl">ساعات العمل (${fmtMins(x.mins)})${x.adj?` — منها تعديل من الإدارة <span dir="ltr">${fmtAdj(x.adj)}</span>`:''}</div></div><div class="stats-row-item"><div class="val" style="color:${x.forgot?'var(--warn)':'var(--success)'}">${x.forgot}</div><div class="lbl">نسيان الانصراف</div></div></div>
     ${R.multi&&Object.keys(x.br).length>1?`<div style="font-size:13px;margin:4px 0 10px">${Object.entries(x.br).map(([b,m])=>`🏢 ${esc(rangeBn(b))}: <b>${fmtNum(Math.round(m/60*100)/100,2)}</b> ساعة`).join(' · ')}</div>`:''}
     <div class="table-wrap"><table><thead><tr><th>اليوم</th>${R.multi?'<th>الفرع</th>':''}<th>حضور</th><th>انصراف</th><th>المدة</th></tr></thead><tbody>${x.rows.map(r=>`<tr><td>${fmtDay(r.day)}</td>${R.multi?`<td style="font-size:12px">${esc(rangeBn(r._b))}</td>`:''}<td dir="ltr">${r.first_in?fmtTime(r.first_in):'—'}</td><td dir="ltr">${r.last_out?fmtTime(r.last_out):'—'}</td><td>${r.minutes?fmtMins(r.minutes):'—'}${r.forgot?' <span class="badge badge-red">نسيت الانصراف</span>':''}${r.open?' <span class="badge badge-green">🟢 الآن</span>':''}</td></tr>`).join('')}</tbody></table></div>`;
   return`<div class="card" style="margin-bottom:16px"><h3 style="margin-bottom:12px">📆 ساعاتي في فترة أختارها${x&&!R.loading?` <span style="font-size:12px;color:var(--text3);font-weight:500">(${f(R.from)} – ${f(R.to)})</span>`:''}</h3>
@@ -1639,7 +1662,7 @@ function myRangeCard(){
 }
 function renderAttendance(){
   const mk=monthKey();
-  return`${checkinsCard()}${rangeHoursCard()}<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>📋 ملخص الحضور — ${MONTHS_AR[state.month]} ${state.year}${payRangeHTML()} <span style="font-size:11px;font-weight:500;color:var(--text3)">(الصفوف المعلّمة «تلقائي» من الكود — الباقي يدوي)</span></h3><button class="btn btn-primary" id="save-att-btn">💾 حفظ</button></div>
+  return`${checkinsCard()}${hoursAdjCard()}${rangeHoursCard()}<div class="card" style="margin-bottom:16px"><div class="section-header"><h3>📋 ملخص الحضور — ${MONTHS_AR[state.month]} ${state.year}${payRangeHTML()} <span style="font-size:11px;font-weight:500;color:var(--text3)">(الصفوف المعلّمة «تلقائي» من الكود — الباقي يدوي)</span></h3><button class="btn btn-primary" id="save-att-btn">💾 حفظ</button></div>
     <div style="background:rgba(245,166,35,.08);border:1px solid rgba(245,166,35,.25);border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:12px;color:var(--gold2)"><strong>تأثير التأخير على KPI:</strong> أقل من 15س ✅ | 15-30س 🟡 | 30-40س 🔴 | أكثر من 40س ❌</div>
     <div class="table-wrap"><table><thead><tr><th>الموظف</th><th>إجمالي الأيام</th><th>في الموعد</th><th>متأخر</th><th>تأخير (ساعات)</th><th>تأخير (دقائق)</th><th>التقييم</th></tr></thead>
     <tbody>${employees.map(e=>{const att=getAttData(e.id,mk),tlH=att.lateHours+(att.lateMinutes/60),dis=att.auto?' disabled':'';return`<tr><td style="font-weight:700">${e.name}${att.auto?' <span class="badge badge-green">تلقائي</span>':''}</td><td><input type="number" class="att-total" data-id="${e.id}"${dis} value="${att.total}" style="width:75px" min="0"></td><td><input type="number" class="att-ontime" data-id="${e.id}"${dis} value="${att.onTime}" style="width:75px" min="0"></td><td><input type="number" class="att-late" data-id="${e.id}"${dis} value="${att.late}" style="width:75px" min="0"></td><td><input type="number" class="att-late-hours" data-id="${e.id}"${dis} value="${att.lateHours}" style="width:80px" min="0"></td><td><input type="number" class="att-late-minutes" data-id="${e.id}"${dis} value="${att.lateMinutes}" style="width:80px" min="0" max="59"></td><td><span class="badge ${tlH>40?'badge-red':tlH>30?'badge-red':tlH>15?'badge-gold':'badge-green'}">${tlH>40?'❌':tlH>30?'🔴':tlH>15?'🟡':'✅'}</span></td></tr>`}).join('')}</tbody></table></div></div>
@@ -1945,7 +1968,7 @@ const loadingHTML=`<div style="text-align:center;color:var(--text3);padding:24px
 async function loadCheckins(mine){
   const name=mine?'mycheckins':'checkins',key=(mine?'me':state.branch)+'|'+monthKey();
   const[s,e]=monthRangeISO(state.year,state.month);
-  let q=sb.from('checkins').select('id,emp_id,emp_name,kind,at,dist_m');
+  let q=sb.from('checkins').select('id,emp_id,emp_name,kind,at,dist_m,source,note');
   q=mine?q.eq('emp_id',state.user.empId||'-'):q.eq('branch',state.branch);
   const{data,error}=await q.gte('at',s).lt('at',e).order('at');
   if(error)throw error;
@@ -2068,13 +2091,29 @@ async function handlePendingCheckin(){
   await doCheckin(p.c);
 }
 function getPosition(){return new Promise(res=>{if(!navigator.geolocation)return res(null);navigator.geolocation.getCurrentPosition(p=>res({lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy}),()=>res(null),{enableHighAccuracy:true,timeout:12000,maximumAge:0})})}
-async function doCheckin(token,kind){
+// One check-in at a time. The same scan was sent twice (27 ms apart) — two copies of the page were open at once
+// (a QR scanner app / the phone opening the link twice). So: never two runs in this page, never two at once across
+// tabs (Web Locks), and a code already sent from another tab within 90 s is not sent again.
+let _ckRun=null;
+function doCheckin(token,kind){
+  if(_ckRun)return _ckRun;
+  _ckRun=(async()=>{try{
+    const run=()=>doCheckinOnce(token,kind);
+    if(navigator.locks?.request)await navigator.locks.request('ek-checkin',{ifAvailable:true},l=>l?run():ckElsewhere());
+    else await run();
+  }finally{_ckRun=null}})();
+  return _ckRun;
+}
+async function ckElsewhere(){state.checkin={status:'ok_elsewhere'};render();setTimeout(async()=>{delete cache.mycheckins;await ensureAtt(true);render()},4000)}
+async function doCheckinOnce(token,kind){
+  if(!kind){try{const l=JSON.parse(localStorage.getItem('ek_ck_last')||'null');if(l&&l.token===token&&Date.now()-l.t<90e3)return ckElsewhere()}catch{}}
+  try{localStorage.setItem('ek_ck_last',JSON.stringify({token,t:Date.now()}))}catch{}
   state.checkin={status:'working'};render();
   // no GPS prompt / wait when the location check is off for this employee or this branch (the server decides anyway)
   const me=empRecord(state.user.empId),tb=String(token).split('.')[0],br=branches.find(x=>x.id===tb);
   const pos=(me&&me.noGeo)||(br&&br.geo===false)?null:await getPosition();
   const{data,error}=await sb.rpc('emp_check',{p_token:token,p_lat:pos?pos.lat:null,p_lng:pos?pos.lng:null,p_kind:kind||null});
-  if(error){const m=String(error.message).match(/choose_kind:(\d{1,2}:\d{2})/);state.checkin=m?{status:'choose',since:m[1],token}:{status:'error',msg:checkinErr(error.message)}}
+  if(error){const m=String(error.message).match(/choose_kind:(\d{1,2}:\d{2})/);state.checkin=m?{status:'choose',since:m[1],token}:{status:'error',msg:checkinErr(error.message)};if(!/too_soon/.test(error.message))try{localStorage.removeItem('ek_ck_last')}catch{}}
   else state.checkin={status:'ok',...data};
   delete cache.mycheckins;delete cache.checkins;
   await ensureAtt(true);
@@ -2087,6 +2126,8 @@ function checkinErr(m){
   if(/location_required/.test(m))return'يجب السماح للمتصفح بمعرفة موقعك — فعّل الموقع (GPS) واسمح للموقع ثم امسح الكود مرة أخرى';
   const f=m.match(/too_far:(\d+)/);if(f)return`أنت بعيد عن الفرع (حوالي ${fmtNum(+f[1])} متر) — يجب أن تكون داخل الصيدلية`;
   if(/too_soon/.test(m))return'تم تسجيلك بالفعل منذ أقل من دقيقة ✓';
+  {const a=m.match(/already_in:([\d-]+ \d{2}:\d{2})/);if(a)return`عنده حضور مفتوح من ${a[1].slice(5).split(' ').map((x,i)=>i?x:x.split('-').reverse().join('/')).join(' الساعة ')} — سجّل انصراف الأول`}
+  if(/no_open_in/.test(m))return'مفيش حضور مفتوح قبل الوقت ده — لازم يكون فيه حضور قبل الانصراف';
   if(/already_out/.test(m))return'تم تسجيل الانصراف لهذه الوردية بالفعل';
   if(/already_requested/.test(m))return'يوجد طلب لهذه الوردية في انتظار الموافقة';
   if(/bad_time/.test(m))return'الوقت غير صحيح — يجب أن يكون بعد وقت الحضور وخلال 16 ساعة، وليس في المستقبل';
@@ -2114,6 +2155,11 @@ function lateMinutesFor(firstIn,sched,grace){
   if(diff<-720)diff+=1440; // night shifts: scheduled 23:00, arrived 00:20 next day
   return diff>grace?diff:0;
 }
+// hour adjustments by the owner, shown to an employee who has no check-ins this month
+function myAdjOnly(myBs,empId,mk){
+  return myBs.map(({b,name})=>{const l=isStaff()?withBranch(b,()=>hoursAdjOf(empId,mk).list):(((b===state.branch?myView:myOtherViews?.[b])||{}).months?.[mk]?.hrsAdjList||[]);
+    return l.length?`<div style="background:var(--bg3);border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px">⏱️ تعديل ساعات من الإدارة${myBs.length>1?` (${esc(name)})`:''}: ${l.map(x=>`<b dir="ltr">${fmtAdj(+x.h)}</b> ساعة${x.date?` (${fmtDay(x.date)})`:''}${x.note?` — ${esc(x.note)}`:''}`).join(' · ')}</div>`:''}).join('');
+}
 function renderMyCheckin(){
   const c=state.checkin,cfg=branchCfg();let top='';
   if(c?.status==='working')top=`<div class="card checkin-result"><div style="font-size:48px">⏳</div><div style="font-size:18px;font-weight:800;margin-top:8px">جاري التسجيل…</div><p style="color:var(--text2);margin-top:6px">إذا ظهرت رسالة تطلب الموقع اضغط «سماح»</p></div>`;
@@ -2121,6 +2167,7 @@ function renderMyCheckin(){
     <div style="display:flex;flex-direction:column;gap:10px;max-width:420px;margin:14px auto 0"><button class="btn btn-primary" data-ck-kind="out" style="justify-content:center;font-size:16px;padding:14px">👋 انصراف — أنهيت ورديتي الطويلة</button><button class="btn btn-success" data-ck-kind="in" style="justify-content:center;font-size:16px;padding:14px">✅ حضور جديد — نسيت تسجيل الانصراف السابق</button></div></div>`;
   else if(c?.status==='ok'){const dur=c.since?Math.round((new Date(c.at)-new Date(c.since))/60000):0;
     top=`<div class="card checkin-result" style="border:2px solid var(--success);background:#f0fdf4"><div style="font-size:56px">${c.kind==='in'?'✅':'👋'}</div><div style="font-size:24px;font-weight:800;color:var(--success);margin-top:6px">${c.kind==='in'?'تم تسجيل الحضور':'تم تسجيل الانصراف'}</div><div style="font-size:34px;font-weight:800;margin-top:6px" dir="ltr">${fmtTime(c.at)}</div>${dur?`<div style="font-size:15px;margin-top:6px">مدة الوردية: <strong>${fmtMins(dur)}</strong></div>`:''}<div style="color:var(--text2);margin-top:4px">${esc(c.name||'')}</div>${c.branch_name?`<div style="margin-top:8px;font-size:15px;font-weight:800">🏢 ${esc(c.branch_name)}</div>`:''}${c.closed_branch?`<div style="margin-top:8px;font-size:13px;color:#92400e;background:#fef3c7;border-radius:8px;padding:6px 10px">تم تسجيل انصرافك تلقائياً من ${esc(c.closed_branch)}</div>`:''}</div>`}
+  else if(c?.status==='ok_elsewhere')top=`<div class="card checkin-result" style="border:2px solid var(--success);background:#f0fdf4"><div style="font-size:48px">✅</div><div style="font-size:18px;font-weight:800;color:var(--success);margin-top:6px">التسجيل اتبعت من صفحة تانية مفتوحة</div><p style="color:var(--text2);margin-top:6px">مش هيتسجل مرتين — راجع آخر تسجيل تحت.</p></div>`;
   else if(c?.status==='error')top=`<div class="card checkin-result" style="border:2px solid var(--danger);background:#fef2f2"><div style="font-size:48px">⚠️</div><div style="font-size:17px;font-weight:800;color:var(--danger);margin-top:8px;line-height:1.7">${esc(c.msg)}</div></div>`;
   const mk=monthKey(),empId=state.user.empId,me=empRecord(empId)||{};
   // every branch this person works in — each with its own record and settings (two-branch employees)
@@ -2134,8 +2181,9 @@ function renderMyCheckin(){
   const pendingIn=new Set(myFixes.filter(f=>f.status==='pending').map(f=>String(f.in_id)));
   let list=loaded?'<p style="color:var(--text3)">لا توجد تسجيلات هذا الشهر</p>':loadingHTML,summary='';
   if(withAtt.length){
-    summary=withAtt.map(({a,me,cfg,name})=>{const fp=forgotPenalty(me,a,cfg,false);return(multi?`<div style="font-weight:800;margin:10px 0 6px">🏢 ${esc(name)}</div>`:'')+`<div class="stats-row"><div class="stats-row-item"><div class="val">${a.days}</div><div class="lbl">أيام الحضور</div></div><div class="stats-row-item"><div class="val" style="color:var(--brand)">${fmtNum(a.hrs,1)}</div><div class="lbl">ساعات العمل</div></div><div class="stats-row-item"><div class="val" style="color:${a.late?'var(--warn)':'var(--success)'}">${a.late}</div><div class="lbl">أيام التأخير (${fmtMins(a.lateMin)})</div></div><div class="stats-row-item"><div class="val" style="color:${fp.extra?'var(--danger)':fp.count?'var(--warn)':'var(--success)'}">${fp.count}</div><div class="lbl">نسيان الانصراف (المسموح ${cfg.free_forgets})</div></div></div>
+    summary=withAtt.map(({a,me,cfg,name,b})=>{const fp=forgotPenalty(me,a,cfg,false),adjL=isStaff()?withBranch(b,()=>hoursAdjOf(empId,mk).list):(((b===state.branch?myView:myOtherViews?.[b])||{}).months?.[mk]?.hrsAdjList||[]),adjT=Math.round(adjSum(adjL)*100)/100;return(multi?`<div style="font-weight:800;margin:10px 0 6px">🏢 ${esc(name)}</div>`:'')+`<div class="stats-row"><div class="stats-row-item"><div class="val">${a.days}</div><div class="lbl">أيام الحضور</div></div><div class="stats-row-item"><div class="val" style="color:var(--brand)">${fmtNum(a.hrs+adjT,1)}</div><div class="lbl">ساعات العمل${adjT?` (منها تعديل ${fmtAdj(adjT)})`:''}</div></div><div class="stats-row-item"><div class="val" style="color:${a.late?'var(--warn)':'var(--success)'}">${a.late}</div><div class="lbl">أيام التأخير (${fmtMins(a.lateMin)})</div></div><div class="stats-row-item"><div class="val" style="color:${fp.extra?'var(--danger)':fp.count?'var(--warn)':'var(--success)'}">${fp.count}</div><div class="lbl">نسيان الانصراف (المسموح ${cfg.free_forgets})</div></div></div>
       ${(lp=>lp.days?`<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px;color:var(--danger)">⚠️ خصم تأخير هذا الشهر: ${fmtNum(lp.days,1)} يوم (${fmtNum(lp.amount,2)} ج.م)${lp.extraMid?` — ${lp.extraMid} مرة تأخير ${cfg.grace+1}–${cfg.late_mid_max} دقيقة بعد المسموح (${cfg.late_free})`:''}${lp.big?` — ${lp.big} مرة أكثر من ${cfg.late_mid_max} دقيقة (${cfg.late_big_pen} يوم كل مرة)`:''}</div>`:a.mid?`<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px;color:var(--gold2)">تنبيه: تأخرت ${a.mid} مرة هذا الشهر (المسموح ${cfg.late_free} مرات بدون خصم). التأخير أكثر من ${cfg.late_mid_max} دقيقة يُخصم ${cfg.late_big_pen} يوم فوراً.</div>`:'')(latePenalty(me,a,cfg,false))}
+      ${adjL.length?`<div style="background:var(--bg3);border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px">⏱️ تعديل ساعات من الإدارة: ${adjL.map(x=>`<b dir="ltr">${fmtAdj(+x.h)}</b> ساعة${x.date?` (${fmtDay(x.date)})`:''}${x.note?` — ${esc(x.note)}`:''}`).join(' · ')}</div>`:''}
       ${fp.extra?`<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px;color:var(--danger)">⚠️ تجاوزت ${cfg.free_forgets} مرات نسيان هذا الشهر — جزاء ${fmtNum(fp.per,2)} ج.م عن كل مرة إضافية (${fp.extra})</div>`:fp.count?`<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px;color:var(--gold2)">تنبيه: نسيت تسجيل الانصراف ${fp.count} مرة هذا الشهر. المسموح ${cfg.free_forgets} مرات بدون جزاء.</div>`:''}`}).join('');
     const allRows=withAtt.flatMap(x=>x.a.rows.map(r=>({...r,_bn:x.name,_cfg:x.cfg,_exc:x.a.excDays.has(r.day),_free:x.a.freeDays.has(r.day)}))).sort((x,y)=>x.day===y.day?(x.first_in<y.first_in?1:-1):(x.day<y.day?1:-1));
     list=`<div class="table-wrap"><table><thead><tr><th>اليوم</th>${multi?'<th>الفرع</th>':''}<th>حضور</th><th>انصراف</th><th>المدة</th></tr></thead><tbody>${allRows.map(r=>`<tr><td>${fmtDay(r.day)}</td>${multi?`<td style="font-size:12px;font-weight:700">${esc(r._bn)}</td>`:''}<td dir="ltr">${r.first_in?fmtTime(r.first_in):'—'}</td><td dir="ltr">${r.last_out?fmtTime(r.last_out):'—'}</td><td>${r.minutes?fmtMins(r.minutes):'—'}</td></tr>${r._free?`<tr class="day-flags"><td colspan="${multi?5:4}"><span class="badge badge-green">🕊️ يوم بدون تأخير لكل الفرع — لا يُحسب تأخيراً</span></td></tr>`:r._exc?`<tr class="day-flags"><td colspan="${multi?5:4}"><span class="badge badge-blue">⏰ تأخير بإذن — لا يُحسب تأخيراً</span></td></tr>`:''}${(r.open||r.forgot||r.fixed)?`<tr class="day-flags"><td colspan="${multi?5:4}">${r.open?'<span class="badge badge-green">🟢 حاضر الآن</span>':''}${r.forgot?(pendingIn.has(String(r.forgot_in))?'<span class="badge badge-gold">⏳ طلب التعديل في الانتظار</span>':`<span class="badge badge-red">نسيت الانصراف — احتُسبت ${r._cfg.shift} ساعات</span> <button class="btn btn-ghost btn-xs" data-fix-in="${r.forgot_in}" data-fix-day="${esc(r.first_in)}">📝 أدخل وقت خروجي</button>`):''}${r.fixed?'<span class="badge badge-blue">✔️ تم تعديل الانصراف</span>':''}</td></tr>`:''}`).join('')}</tbody></table></div>`;
@@ -2144,7 +2192,7 @@ function renderMyCheckin(){
   return`${top}
   ${openNow&&!c?`<div class="card" style="margin-bottom:16px;border:2px solid var(--brand);background:#f0fdf4;text-align:center;font-size:16px;font-weight:800;color:var(--brand)">🟢 أنت مسجل حضور الآن${multi?' في '+esc(openNow._bn):''} (منذ <span dir="ltr">${fmtTime(openNow.first_in)}</span>) — لا تنسَ مسح الكود عند الانصراف</div>`:''}
   <div class="card" style="margin-bottom:16px"><h3 style="margin-bottom:12px">🗓️ ساعاتي — ${MONTHS_AR[state.month]} ${state.year}${payRangeHTML()} <span style="font-size:11px;color:var(--text3);font-weight:500">(تُحسب تلقائياً من الحضور والانصراف)</span></h3>
-    <div style="font-size:13px;margin:-4px 0 12px;color:var(--text2)">🏢 ${multi?'فروعك: '+myBs.map(x=>`<strong style="color:var(--text)">${esc(x.name)}</strong>${x.main?' (الأساسي)':''}`).join('، ')+' — يُحسب حضورك في الفرع الذي تمسح كوده':`فرعك: <strong style="color:var(--text)">${esc(myBs[0].name)}</strong>`}</div>${summary}${list}</div>
+    <div style="font-size:13px;margin:-4px 0 12px;color:var(--text2)">🏢 ${multi?'فروعك: '+myBs.map(x=>`<strong style="color:var(--text)">${esc(x.name)}</strong>${x.main?' (الأساسي)':''}`).join('، ')+' — يُحسب حضورك في الفرع الذي تمسح كوده':`فرعك: <strong style="color:var(--text)">${esc(myBs[0].name)}</strong>`}</div>${summary}${withAtt.length?'':myAdjOnly(myBs,empId,mk)}${list}</div>
   ${myRangeCard()}
   ${myFixes.length?`<div class="card" style="margin-bottom:16px"><h3 style="margin-bottom:12px">📝 طلبات تعديل الانصراف</h3>${myFixes.map(f=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px;flex-wrap:wrap"><span>${fmtDay(cairo(f.in_at).date)} — حضور <span dir="ltr">${fmtTime(f.in_at)}</span> ← انصراف <span dir="ltr">${fmtTime(f.out_at)}</span></span><span>${leaveStatusBadge(f.status)}${f.status==='pending'?` <button class="btn btn-ghost btn-xs" data-fix-cancel="${f.id}">إلغاء</button>`:''}</span></div>`).join('')}</div>`:''}
   <div class="card"><h3 style="margin-bottom:12px">📍 كيف أسجل الحضور والانصراف؟</h3>
@@ -2160,7 +2208,7 @@ function checkinsCard(){
   const mk=monthKey(),cfg=branchCfg(),loaded=!!attDays[`${state.branch}|${state.year}`];
   const raw=lazy('checkins',state.branch+'|'+mk,()=>loadCheckins(false));
   const rows=employees.map(e=>({e,a:autoAtt(e.id,mk)})).filter(x=>x.a);
-  const src={qr:'📱 كود',request:'📝 طلب',manual:'✍️ يدوي'};
+  const src={qr:'📱 كود',request:'📝 طلب',manual:'✍️ يدوي',auto:'⚙️ تلقائي'};
   const body=!loaded?loadingHTML:!rows.length?`<p style="color:var(--text3)">لا توجد تسجيلات بالكود لهذا الشهر. افتح «📺 شاشة الحضور» على جهاز في الفرع ليبدأ الموظفون التسجيل.</p>`:
     `<div class="table-wrap"><table><thead><tr><th>الموظف</th><th>أيام</th><th>ساعات العمل</th><th>أيام التأخير</th><th>مجموع التأخير</th><th>خصم التأخير</th><th>نسيان الانصراف</th><th>جزاء النسيان</th><th>إلغاء الخصومات</th><th>الآن</th></tr></thead><tbody>${rows.map(({e,a})=>{const fp=forgotPenalty(e,a,cfg,isWaived(e.id,mk)),lp=latePenalty(e,a,cfg,isWaived(e.id,mk));return`<tr><td style="font-weight:700">${esc(e.name)}</td><td>${a.days}</td><td style="font-weight:800;color:var(--brand)">${fmtNum(a.hrs,2)}</td><td style="color:${a.late?'var(--warn)':'var(--success)'}">${a.late}${a.excused?` <span style="font-size:11px;color:var(--text2)">(+${a.excused} بإذن)</span>`:''}</td><td>${fmtMins(a.lateMin)}</td><td style="color:var(--danger);font-size:12px;cursor:${a.late?'pointer':'default'}" ${a.late?`data-late-days="${esc(e.id)}"`:''} title="${a.mid} مرة ${cfg.grace+1}–${cfg.late_mid_max} دقيقة (المسموح ${cfg.late_free}) · ${a.big} مرة أكثر من ${cfg.late_mid_max} دقيقة">${lp.days?(isOwner()?(lp.waived?'<s>'+fmtNum(lp.full,2)+'</s>':fmtNum(lp.amount,2)+' ج.م')+`<div style="color:var(--text3)">${fmtNum(lp.days,1)} يوم</div>`:(lp.waived?`<s>${fmtNum(lp.days,1)} يوم</s>`:`${fmtNum(lp.days,1)} يوم`)):e.noLatePen&&a.late?'<span class="badge badge-gold">معفى</span>':a.mid?`<span style="color:var(--warn)">${a.mid} / ${cfg.late_free} مسموح</span>`:'—'}${a.late?'<div style="color:var(--accent);font-size:11px;text-decoration:underline">الأيام ✎</div>':''}</td><td style="color:${fp.extra?'var(--danger)':fp.count?'var(--warn)':'var(--text2)'}">${fp.count} / ${cfg.free_forgets}</td><td style="color:var(--danger)">${fp.extra?(isOwner()?(fp.waived?'<s>'+fmtNum(fp.extra*fp.per,2)+'</s>':fmtNum(fp.amount,2)+' ج.م'):(w=>fp.waived?`<s>${w}</s>`:w)(fmtNum(fp.extra*cfg.forget_penalty,1)+' يوم')):'—'}</td><td>${fp.extra||lp.days?`<label class="toggle-switch"><input type="checkbox" class="forgot-waive" data-id="${esc(e.id)}" ${fp.waived?'checked':''}><span class="toggle-slider"></span></label>`:''}</td><td>${a.open?'<span class="badge badge-green">🟢 حاضر</span>':''}</td></tr>`}).join('')}</tbody></table></div>
     ${raw?`<details style="margin-top:12px"><summary style="cursor:pointer;color:var(--accent);font-weight:700;font-size:13px">عرض كل التسجيلات (${raw.length})</summary>
@@ -2558,12 +2606,24 @@ function renderModal(){
         <p style="font-size:13px;color:var(--text2);line-height:1.7;margin-bottom:10px">فقط لموظف أُضيف بالخطأ: يُحذف من كل الشهور ولن تظهر بياناته في أي كشف. لا يمكن التراجع.</p>
         <button class="btn btn-danger" id="rm-purge">🗑 حذف نهائي</button></div>
       <div class="modal-footer"><button class="btn btn-ghost" id="modal-cancel-2">إلغاء</button></div>`;
+  } else if(m.type==='hours-adj'){
+    const pp=payPeriod(),td=cairo(Date.now()).date,dd=td>=pp.from&&td<=pp.to?td:pp.to;
+    content=`<div class="modal-header"><h3>⏱️ تعديل ساعات موظف</h3><button class="modal-close" id="modal-cancel">✕</button></div>
+      <p style="color:var(--text2);font-size:12px;margin-bottom:12px">للمالك فقط. التسجيلات نفسها مش بتتغير — التعديل بيتضاف على ساعات الشهر (${MONTHS_AR[state.month]} ${state.year}).</p>
+      <div class="form-row"><div class="form-group"><label>الموظف</label><select id="ha-emp">${employees.map(e=>`<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></div>
+        <div class="form-group"><label>النوع</label><select id="ha-sign"><option value="1">➕ إضافة ساعات</option><option value="-1">➖ خصم ساعات</option></select></div></div>
+      <div class="form-row"><div class="form-group"><label>عدد الساعات</label><input type="number" id="ha-h" min="0" step="0.25" placeholder="مثلاً 3.5"></div>
+        <div class="form-group"><label>اليوم</label><input type="date" id="ha-date" value="${dd}" min="${pp.from}" max="${pp.to}"></div></div>
+      <div class="form-group"><label>السبب (بيظهر للموظف)</label><input id="ha-note" maxlength="300" placeholder="مثلاً: الموبايل سجّل الحضور مرتين"></div>
+      <div id="ha-now" style="font-size:13px;color:var(--text2)"></div>
+      <div class="modal-footer"><button class="btn btn-ghost" id="modal-cancel-2">إلغاء</button><button class="btn btn-primary" id="ha-save">💾 حفظ</button></div>`;
   } else if(m.type==='add-checkin'){
     const now=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16);
     content=`<div class="modal-header"><h3>➕ إضافة تسجيل يدوي</h3><button class="modal-close" id="modal-cancel">✕</button></div>
       <p style="color:var(--text2);font-size:12px;margin-bottom:12px">لحالات خاصة (مثلاً تعطل الموبايل). لا تُحسب كمرة نسيان، وتظهر في سجل التغييرات.</p>
       <div class="form-row"><div class="form-group"><label>الموظف</label><select id="ac-emp">${employees.map(e=>`<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></div><div class="form-group"><label>النوع</label><select id="ac-kind"><option value="in">🟢 حضور</option><option value="out">🔴 انصراف</option></select></div></div>
       <div class="form-row"><div class="form-group"><label>التاريخ والوقت</label><input type="datetime-local" id="ac-at" value="${now}"></div><div class="form-group"><label>السبب</label><input id="ac-note" maxlength="300"></div></div>
+      <div id="ac-hint" style="font-size:13px;margin-bottom:8px"></div>
       <div class="modal-footer"><button class="btn btn-ghost" id="modal-cancel-2">إلغاء</button><button class="btn btn-primary" id="ac-save">💾 إضافة</button></div>`;
   } else if(m.type==='fix-out'){
     const cfg=branchCfg(),guess=new Date(new Date(m.inAt).getTime()+cfg.shift*3600e3),val=new Date(guess-guess.getTimezoneOffset()*60000).toISOString().slice(0,16);
@@ -2704,6 +2764,8 @@ function bindEvents(){
   document.querySelectorAll('[data-ck-kind]').forEach(b=>{b.onclick=()=>{const t=state.checkin?.token;if(t)doCheckin(t,b.dataset.ckKind)}});
   document.querySelectorAll('.forgot-waive').forEach(cb=>{cb.onchange=()=>{const mk=monthKey();if(!monthlyData[mk])monthlyData[mk]={sales:0,gp:0,np:0,hours:{},empSales:{}};const w=monthlyData[mk].forgotWaive||(monthlyData[mk].forgotWaive={});if(cb.checked)w[cb.dataset.id]=true;else delete w[cb.dataset.id];saveAll();render();showToast(cb.checked?'تم إلغاء جزاء النسيان لهذا الشهر':'تم تفعيل الجزاء')}});
   document.getElementById('add-checkin-btn')?.addEventListener('click',()=>{state.modal={type:'add-checkin'};render()});
+  document.getElementById('hadj-add')?.addEventListener('click',()=>{state.modal={type:'hours-adj'};render()});
+  document.querySelectorAll('[data-hadj-del]').forEach(b=>{b.onclick=()=>{if(!isOwner())return;const[emp,id]=b.dataset.hadjDel.split('|'),all=(monthlyData[monthKey()]||{}).hoursAdj;if(!all||!all[emp])return;if(!confirm('حذف هذا التعديل؟'))return;all[emp]=all[emp].filter(x=>x.id!==id);if(!all[emp].length)delete all[emp];saveAll();render();showToast('تم الحذف ✓')}});
   document.getElementById('add-latefree-btn')?.addEventListener('click',()=>{state.modal={type:'add-latefree'};render()});
   document.querySelectorAll('[data-late-days]').forEach(td=>{td.onclick=()=>{state.modal={type:'late-days',empId:td.dataset.lateDays};render()}});
   document.querySelectorAll('[data-del-latefree]').forEach(btn=>{btn.onclick=()=>{const date=btn.dataset.delLatefree,d=monthlyData[payMonthKeyOf(date)];if(!d||!d.lateFree)return;if(!confirm(`إعادة حساب التأخير ليوم ${fmtDay(date)}؟`))return;d.lateFree=d.lateFree.filter(x=>x.date!==date);saveAll();render();showToast('تم الإلغاء ✓')}});
@@ -3204,11 +3266,40 @@ function bindEvents(){
           render();showToast('تم حفظ بيانات المستخدم ✓');
         }catch(e){btn.disabled=false;errEl.textContent=errMsg(e)}
       });
+    } else if(mm.type==='hours-adj'){
+      const $=id=>document.getElementById(id),mk=monthKey();
+      const show=()=>{const id=$('ha-emp').value,cur=getMonthData(mk).hours[id]||0,h=(+$('ha-h').value||0)*(+$('ha-sign').value);$('ha-now').innerHTML=`ساعاته الآن: <b>${fmtNum(cur,2)}</b>${h?` ← بعد الحفظ: <b>${fmtNum(cur+h,2)}</b>`:''}`};
+      ['ha-emp','ha-sign','ha-h'].forEach(id=>{$(id).addEventListener('input',show);$(id).addEventListener('change',show)});show();
+      $('ha-save').addEventListener('click',()=>{
+        if(!isOwner())return;
+        const id=$('ha-emp').value,h=Math.round((+$('ha-h').value||0)*100)/100,sign=+$('ha-sign').value,date=$('ha-date').value,note=$('ha-note').value.trim();
+        if(!(h>0)||h>500){showToast('اكتب عدد ساعات صحيح','error');return}
+        if(!note){showToast('اكتب السبب','error');return}
+        if(!monthlyData[mk])monthlyData[mk]={sales:0,gp:0,np:0,hours:{},empSales:{}};
+        const all=monthlyData[mk].hoursAdj||(monthlyData[mk].hoursAdj={});
+        (all[id]||(all[id]=[])).push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),h:h*sign,date,note,by:state.user.name,at:new Date().toISOString()});
+        saveAll();state.modal=null;render();showToast('تم حفظ التعديل ✓');
+      });
     } else if(mm.type==='add-checkin'){
+      // Is there an open check-in (in the last 16 hours) before the chosen time? Then only a check-out makes sense, and vice versa.
+      const $=id=>document.getElementById(id);let seq=0;
+      const setKind=k=>{$('ac-kind').value=k;check()};
+      const check=async()=>{
+        const n=++seq,emp=$('ac-emp')?.value,v=$('ac-at')?.value,kind=$('ac-kind')?.value,hint=$('ac-hint'),save=$('ac-save');if(!hint||!emp||!v)return;
+        const at=new Date(v);
+        const{data}=await sb.from('checkins').select('kind,at').eq('emp_id',emp).lt('at',at.toISOString()).order('at',{ascending:false}).order('id',{ascending:false}).limit(1);
+        if(n!==seq||!$('ac-hint'))return;
+        const last=(data||[])[0],open=!!last&&last.kind==='in'&&at-new Date(last.at)<16*3600e3,since=open?`${fmtDay(cairo(last.at).date)} الساعة <span dir="ltr">${fmtTime(last.at)}</span>`:'';
+        if(kind==='in'&&open){hint.innerHTML=`<div style="color:var(--danger);font-weight:700">⚠️ عنده حضور مفتوح من ${since} — مينفعش يتسجل حضور تاني.</div><button class="btn btn-ghost btn-sm" id="ac-to-out" style="margin-top:6px">🔴 سجّل انصراف بدلاً منه</button>`;save.disabled=true;$('ac-to-out').onclick=()=>setKind('out')}
+        else if(kind==='out'&&!open){hint.innerHTML=`<div style="color:var(--danger);font-weight:700">⚠️ مفيش حضور مفتوح قبل الوقت ده — مينفعش انصراف من غير حضور.</div><button class="btn btn-ghost btn-sm" id="ac-to-in" style="margin-top:6px">🟢 سجّل حضور بدلاً منه</button>`;save.disabled=true;$('ac-to-in').onclick=()=>setKind('in')}
+        else{hint.innerHTML=open?`<div style="color:var(--text2)">✅ هيقفل الحضور المفتوح من ${since}.</div>`:'';save.disabled=false}
+      };
+      ['ac-emp','ac-kind','ac-at'].forEach(id=>$(id)?.addEventListener('change',check));check();
       document.getElementById('ac-save')?.addEventListener('click',async e=>{
         const v=document.getElementById('ac-at').value;if(!v){showToast('اختر الوقت','error');return}
         e.target.disabled=true;
         const{error}=await sb.rpc('staff_add_checkin',{p_branch:state.branch,p_emp:document.getElementById('ac-emp').value,p_kind:document.getElementById('ac-kind').value,p_at:new Date(v).toISOString(),p_note:document.getElementById('ac-note').value.trim()});
+        if(error&&/already_in/.test(error.message)&&confirm(checkinErr(error.message)+'\n\nتسجّل انصراف في نفس الوقت بدلاً منه؟')){e.target.disabled=false;setKind('out');return}
         if(error){e.target.disabled=false;showToast(checkinErr(error.message),'error');return}
         state.modal=null;delete cache.checkins;await ensureAtt(true);saveAll();render();showToast('تمت الإضافة ✓');
       });
