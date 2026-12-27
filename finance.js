@@ -297,10 +297,20 @@ const FIN = (() => {
       const fails = d.checks.checks.filter(c => c.status === 'fail').length, warns = d.checks.checks.filter(c => c.status === 'warn').length;
       right = `<label style="font-size:12px;color:var(--text2);display:flex;gap:6px;align-items:center">${T('شهر التقرير', 'Report month')}
           <select id="fin-rm" style="width:auto;padding:4px 8px">${MN().map((m, i) => `<option value="${i + 1}"${i + 1 === d.reportMonth ? ' selected' : ''}>${m}${i + 1 === d.defaultReportMonth ? ' •' : ''}</option>`).join('')}</select>
-          <select id="fin-year" style="width:auto;padding:4px 8px">${d.years.map(y => `<option${y.year === d.year ? ' selected' : ''}>${y.year}</option>`).join('')}</select></label>
+          ${T('السنة', 'Year')} <select id="fin-year" style="width:auto;padding:4px 8px">${d.years.map(y => `<option${y.year === d.year ? ' selected' : ''}>${y.year}</option>`).join('')}</select></label>
         <span class="badge ${fails ? 'badge-red' : 'badge-green'}" data-fin-go="fin_checks" style="cursor:pointer">${fails ? `✖ ${fails}` : '✔'}${warns ? ` · ⚠ ${warns}` : ''}</span>` + right;
     }
-    return `<div class="fin-head no-print"><span class="badge badge-gray">🔒 ${T('للمالك فقط', 'Owners only')}</span><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${right}</div></div>`;
+    // a new fiscal year has started (month 1 begins on start_day of December) but isn't created yet → say so, with the button
+    let ny = '';
+    if (d && !d.empty) {
+      const t = (typeof todayCairo === 'function' ? todayCairo() : new Date().toISOString().slice(0, 10)).split('-').map(Number);
+      const fyNow = t[1] === 12 && t[2] >= (+d.fy.start_day || 26) ? t[0] + 1 : t[0], maxY = Math.max(...d.years.map(y => y.year));
+      if (fyNow > maxY) ny = `<div class="card no-print" style="margin-bottom:12px;border:1px solid var(--accent);display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <div style="flex:1;min-width:220px">📅 <b>${T(`السنة المالية ${maxY + 1} بدأت`, `Fiscal year ${maxY + 1} has started`)}</b> — ${T('ابدأها علشان تدخل أرقامها. الإعدادات والفروع والأصول بتتنقل، ورصيد أول المدة بياخد مخزون آخر ديسمبر.', 'Start it to enter its figures. Settings, branches and assets carry over; opening stock takes the end of December.')}</div>
+        ${d.year === maxY ? `<button class="btn btn-primary btn-sm" data-fin-newyear>➕ ${T('بدء السنة المالية', 'Start fiscal year')} ${maxY + 1}</button>` : `<span style="font-size:12px;color:var(--text2)">${T(`اختار ${maxY} من قائمة السنة الأول`, `Select ${maxY} in the year list first`)}</span>`}</div>`;
+      else if (d.year < maxY) ny = `<div class="card no-print" style="margin-bottom:12px;padding:10px;font-size:13px">🗂️ ${T(`بتتفرج على سنة ${d.year}. السنة الحالية ${maxY} — اختارها من قائمة السنة فوق.`, `Viewing ${d.year}. The current year is ${maxY} — pick it in the year list above.`)}</div>`;
+    }
+    return `<div class="fin-head no-print"><span class="badge badge-gray">🔒 ${T('للمالك فقط', 'Owners only')}</span><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${right}</div></div>${ny}`;
   }
 
   // ---------------------------------------------------------------- rendering helpers
@@ -619,7 +629,8 @@ const FIN = (() => {
       table(Eng.payrollSummaryTable(b)), xbtn('payroll-summary', {b: b.branchId}) + xbtn('payroll-all', {b: b.branchId}));
     const p = b.payroll[m - 1], lk = closed(d, b.branchId, m), cal = b.calendar[m - 1];
     const owners = card(T('مرتبات الملاك (ثابتة)', 'Owner salaries (fixed)'), ledger(d, 'owners', {branchId: b.branchId, month: m, compact: true, noImport: true,
-      rows: p.owners.map(o => ({id: o.line.id, locked: lk, values: {name: o.line.name, fixed_amount: o.line.fixedAmount}}))}));
+      rows: p.owners.map(o => ({id: o.line.id, locked: lk, values: {name: o.line.name, fixed_amount: o.line.fixedAmount}}))})
+      + (!p.owners.length && !lk && m > 1 && b.payroll[m - 2].owners.length ? `<button class="btn btn-ghost btn-sm no-print" style="margin-top:8px" data-fin-ownercopy="${b.branchId}|${m}">📋 ${T('نسخ مرتبات الملاك من الشهر اللي قبله', 'Copy owner salaries from the previous month')}</button>` : ''));
     const head = `<div class="fin-tabs no-print" style="margin-bottom:10px">${chips}</div>${lk ? `<div class="card" style="padding:10px">🔒 ${T('هذا الشهر مُغلق – للقراءة فقط', 'This month is closed – read only')}</div>` : ''}`;
     if (p.source === 'app') {
       return head + card(`🔗 ${MN()[m - 1]} ${d.year} — ${T('كشف المرتبات من التطبيق', 'Payroll from the app')} · ${cal.from} → ${cal.to}`,
@@ -1110,13 +1121,29 @@ const FIN = (() => {
       act(async () => check(await sb.from('fin_years').update(row).eq('year', S.data.year)));
     });
     on('[data-fin-newyear]', 'click', () => {
-      const Y = S.data.year + 1;
-      if (!confirm(T(`بدء السنة المالية ${Y}؟ (نفس الإعدادات والفروع، بدون أرقام)`, `Start fiscal year ${Y}? (same settings and branches, no figures)`))) return;
+      const d = S.data, Y = d.year + 1;
+      if (d.years.some(y => y.year === Y)) { S.year = Y; S.rm = null; refresh(); return; }   // already started: just open it
+      const brs = d.ds.branches, dec = b => (b.monthly || []).find(x => x.month === 12) || null;
+      const noDec = brs.filter(b => dec(b)?.inventoryEndValue == null).map(b => (ar() ? b.branch.nameAr : b.branch.nameEn) || b.branch.id);
+      if (!confirm(T(`بدء السنة المالية ${Y}؟\n• نفس الإعدادات والفروع والأصول\n• رصيد أول المدة = مخزون آخر ديسمبر ${d.year}${noDec.length ? ` (مش متسجل لـ: ${noDec.join('، ')} — تقدر تكتبه بعدين في «المدخلات الشهرية»)` : ''}\n• مرتبات الملاك الثابتة تتنسخ لشهر يناير\nالأرقام الشهرية بتبدأ فاضية.`,
+        `Start fiscal year ${Y}?\n• Same settings, branches and assets\n• Opening stock = end of December ${d.year}${noDec.length ? ` (missing for: ${noDec.join(', ')} — enter it later in Monthly inputs)` : ''}\n• Owners' fixed salaries copied to January\nMonthly figures start empty.`))) return;
       act(async () => {
-        const {year, created_at, created_by, updated_at, updated_by, ...rest} = S.data.fy;
+        const {year, created_at, created_by, updated_at, updated_by, ...rest} = d.fy;
         check(await sb.from('fin_years').insert({...rest, year: Y, report_month: 1, app_payroll_from_month: rest.app_payroll_from_month ? 1 : null}));
-        check(await sb.from('fin_branch_settings').insert(S.data.ds.branches.map(b => ({branch_id: b.branch.id, year: Y, depreciation_register_from_month: 1}))));
-      });
+        check(await sb.from('fin_branch_settings').insert(brs.map(b => ({branch_id: b.branch.id, year: Y, depreciation_register_from_month: 1}))));
+        const ob = brs.filter(b => dec(b)?.inventoryEndValue != null).map(b => ({branch_id: b.branch.id, year: Y, inventory_value: dec(b).inventoryEndValue, sku_count: dec(b).skuEnd ?? null, inventory_qty: dec(b).inventoryEndQty ?? null}));
+        if (ob.length) check(await sb.from('fin_opening_balances').insert(ob));
+        const own = brs.flatMap(b => { const lm = Math.max(0, ...b.owners.map(o => o.month)); return b.owners.filter(o => o.month === lm).map(o => ({branch_id: b.branch.id, year: Y, month: 1, name: o.name, fixed_amount: o.fixedAmount})); });
+        if (own.length) check(await sb.from('fin_payroll_owner_lines').insert(own));
+        check(await sb.from('fin_settings').update({current_year: Y}).eq('id', 1));
+        S.year = Y; S.rm = null;
+      }, T(`✅ بدأت السنة المالية ${Y}`, `✅ Fiscal year ${Y} started`));
+    });
+    on('[data-fin-ownercopy]', 'click', el => {
+      const [bid, m] = el.dataset.finOwnercopy.split('|').map(Number), b = S.data.ds.branches.find(x => x.branch.id === bid);
+      const prev = (b?.owners || []).filter(o => o.month === m - 1);
+      if (!prev.length) return;
+      act(async () => check(await sb.from('fin_payroll_owner_lines').insert(prev.map(o => ({branch_id: bid, year: S.data.year, month: m, name: o.name, fixed_amount: o.fixedAmount})))));
     });
     on('[data-fin-bsave]', 'click', el => {
       const id = +el.dataset.finBsave, tr = document.querySelector(`[data-fin-brow="${id}"]`), g = k => tr.querySelector(`[data-k="${k}"]`).value;
