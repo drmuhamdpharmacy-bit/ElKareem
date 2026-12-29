@@ -403,8 +403,16 @@ const COMM_TIERS_DEF={
   Q4:[{min:841000,rate:1},{min:900000,rate:1.5},{min:960000,rate:2}]
 };
 function quarterOf(mk){return monthToQuarter(+String(mk).split('-')[1])}
+// Commission tiers and sales targets are kept PER YEAR: commission_tiers.years[2027] = {Q1..Q4}, quarterly_targets.years[2027] = {Q1..Q4}.
+// A year with nothing saved uses the closest earlier year that has its own, else the old shared values (never a later year),
+// so saving one year never changes another.
+function pickYear(o,y){const Y=(o&&o.years)||{},ys=Object.keys(Y).map(Number).filter(Boolean).sort((a,b)=>a-b);if(!ys.length)return null;if(Y[y])return Y[y];const prev=ys.filter(k=>k<y);return prev.length?Y[prev[prev.length-1]]:null}
+function tiersFor(y=state.year){return pickYear(commissionTiers,+y)||commissionTiers||{}}
+function qtFor(y=state.year){return pickYear(quarterlyTargets,+y)||quarterlyTargets||{}}
+function ownYear(o,y){return!!(o&&o.years&&o.years[y])}
+function qtEdit(y=state.year){if(!quarterlyTargets.years)quarterlyTargets.years={};if(!quarterlyTargets.years[y]){const b=qtFor(y),c={};['Q1','Q2','Q3','Q4'].forEach(q=>{c[q]=clone(b[q]||{months:{}})});quarterlyTargets.years[y]=c}return quarterlyTargets.years[y]}
 function getTiers(mk=monthKey()){
-  const t=(commissionTiers&&commissionTiers[quarterOf(mk)])||COMM_TIERS_DEF[quarterOf(mk)]||[];
+  const t=tiersFor(+String(mk).split('-')[0])[quarterOf(mk)]||COMM_TIERS_DEF[quarterOf(mk)]||[];
   return t.filter(x=>x&&+x.min>0&&+x.rate>0).map(x=>({min:+x.min,rate:+x.rate})).sort((a,b)=>a.min-b.min);
 }
 // Commission can be switched off per branch (Settings ← شرائح العمولة); the tiers are kept.
@@ -625,12 +633,12 @@ function getAttData(empId,mk){
 // Targets: the quarter target is automatic = (monthly sales of the chosen "target tier") × 3.
 // By default the target tier is the one just below the top tier (e.g. 900,000 @1.5% → 2,700,000).
 // The owner can pick another tier, or type a manual quarter / month target to override.
-function tiersOfQ(q){return getTiers(`2000-${{Q1:0,Q2:3,Q3:6,Q4:9}[q]}`)}
-function targetTierOf(q){const t=tiersOfQ(q),want=(quarterlyTargets[q]||{}).targetRate;if(!t.length)return null;return t.find(x=>x.rate===+want)||t[Math.max(0,t.length-2)]}
-function autoQuarterTarget(q){const t=targetTierOf(q);return t?t.min*3:0}
-function quarterTarget(q){const m=(quarterlyTargets[q]||{}).target;return m>0?+m:autoQuarterTarget(q)}
-function isAutoQuarterTarget(q){return!((quarterlyTargets[q]||{}).target>0)}
-function getMonthTarget(month=state.month){const q=monthToQuarter(month),o=((quarterlyTargets[q]||{}).months||{})[month];return o!==undefined&&o!==null&&o!==''?+o:quarterTarget(q)/3}
+function tiersOfQ(q,y=state.year){return getTiers(`${y}-${{Q1:1,Q2:4,Q3:7,Q4:10}[q]}`)}
+function targetTierOf(q,y=state.year){const t=tiersOfQ(q,y),want=(qtFor(y)[q]||{}).targetRate;if(!t.length)return null;return t.find(x=>x.rate===+want)||t[Math.max(0,t.length-2)]}
+function autoQuarterTarget(q,y=state.year){const t=targetTierOf(q,y);return t?t.min*3:0}
+function quarterTarget(q,y=state.year){const m=(qtFor(y)[q]||{}).target;return m>0?+m:autoQuarterTarget(q,y)}
+function isAutoQuarterTarget(q,y=state.year){return!((qtFor(y)[q]||{}).target>0)}
+function getMonthTarget(month=state.month,y=state.year){const q=monthToQuarter(month),o=((qtFor(y)[q]||{}).months||{})[month];return o!==undefined&&o!==null&&o!==''?+o:quarterTarget(q,y)/3}
 function quarterSalesSoFar(){const q=monthToQuarter(state.month),start={Q1:0,Q2:3,Q3:6,Q4:9}[q];let s=0;for(let m=start;m<start+3;m++)s+=(monthlyData[`${state.year}-${m}`]||{}).sales||0;return s}
 function currentUserCanUpload(){if(state.user.role==='owner')return true;const empId=state.user.empId;if(!empId)return false;const emp=empRecord(empId);return emp?!!emp.canUploadPhoto:false}
 function getTotalUnread(){if(state.user&&state.user.empId)return empMessages(state.user.empId).filter(m=>!m.read).length;return 0}
@@ -1798,7 +1806,7 @@ function renderPasswordCard(){
     </div>`;
 }
 function renderSettings(){
-  const qt=quarterlyTargets||{};
+  const ty=state.tiersYear||state.year,qt=qtFor(ty),tf=tiersFor(ty),yOpts=[...new Set([2026,state.year,state.year+1,...Object.keys((commissionTiers||{}).years||{}).map(Number),...Object.keys((quarterlyTargets||{}).years||{}).map(Number)])].filter(Boolean).sort((a,b)=>a-b);
   return`<div style="display:flex;flex-direction:column;gap:16px">
     ${renderPasswordCard()}
     <div class="card"><div class="section-header"><h3>📷 صلاحية رفع الصور في المهام</h3></div>
@@ -1817,21 +1825,22 @@ function renderSettings(){
       <tbody>${users.map((u,i)=>{const maxP=u.role==='employee'?ALL_EMP_PAGES.length:(u.role==='owner'?ALL_PAGES.length:ALL_PAGES.filter(p=>!p.ownerOnly).length);const le=allEmployees().find(e=>e.id===u.empId);return`<tr><td style="font-weight:700">${esc(u.name)}</td><td dir="ltr" style="font-family:monospace;font-size:12px;color:var(--text2)">${esc(u.username)}</td><td><span class="badge ${u.role==='owner'?'badge-gold':u.role==='senior'?'badge-blue':'badge-gray'}">${u.role==='owner'?'مالك':u.role==='senior'?'مشرف':u.role==='kiosk'?'شاشة حضور':'موظف'}</span></td><td style="font-size:12px">${u.role==='owner'?'كل الفروع':esc(branchName(u.branch))}</td><td style="font-size:12px;color:var(--text2)">${le?esc(le.name):'—'}</td><td style="font-size:12px;color:var(--text2)">${(u.pages||[]).length}/${maxP}</td><td style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost btn-xs" data-edit-user="${i}" title="تعديل / كلمة مرور">✏️</button>${viewAsBtn(u)}<button class="btn btn-gold btn-xs" data-edit-perms="${i}" title="الصفحات">🛡️</button>${u.id!==state.user.id?`<button class="btn btn-danger btn-xs" data-del-user="${i}" title="حذف الحساب">🗑</button>`:''}</td></tr>`}).join('')}</tbody></table></div>
       ${(()=>{const missing=employeesAll.filter(e=>!e.leftMk&&!users.some(u=>u.empId===e.id));return missing.length?`<div style="margin-top:12px;padding:10px 14px;background:rgba(245,166,35,.08);border:1px solid rgba(245,166,35,.25);border-radius:8px;font-size:12px;color:var(--gold2)">⚠️ ${esc(branchName(state.branch))}: ${missing.length} موظف بدون حساب دخول: ${missing.map(e=>esc(e.name)).join('، ')}</div>`:''})()}
     </div>
-    <div class="card"><div class="section-header"><h3>🏦 شرائح العمولة لكل ربع</h3><button class="btn btn-primary btn-sm" id="save-tiers-btn">💾 حفظ الشرائح</button></div>
+    <div class="card"><div class="section-header"><h3>🏦 شرائح العمولة لكل ربع — سنة ${ty}</h3><div style="display:flex;gap:8px;align-items:center"><select id="tiers-year" style="width:auto">${yOpts.map(y=>`<option value="${y}"${y===ty?' selected':''}>${y}</option>`).join('')}</select><button class="btn btn-primary btn-sm" id="save-tiers-btn">💾 حفظ شرائح ${ty}</button></div></div>
+      <div style="font-size:12px;margin-bottom:12px;padding:8px 12px;border-radius:8px;background:${ownYear(commissionTiers,ty)?'rgba(22,163,74,.08)':'rgba(245,166,35,.1)'}">${ownYear(commissionTiers,ty)?`✅ سنة ${ty} ليها شرائح خاصة بيها — تعديلها مش بيأثر على أي سنة تانية.`:`⚠️ سنة ${ty} لسه ملهاش شرائح خاصة — المعروض هنا هو اللي بيتحسب بيه دلوقتي. اضغط «حفظ شرائح ${ty}» عشان تثبّتها للسنة دي بس.`}</div>
       <label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;padding:10px 12px;border-radius:10px;cursor:pointer;background:${commOn()?'rgba(22,163,74,.08)':'rgba(220,38,38,.07)'};border:1px solid ${commOn()?'rgba(22,163,74,.3)':'rgba(220,38,38,.3)'}"><input type="checkbox" id="comm-on"${commOn()?' checked':''} style="width:auto;margin:0;transform:scale(1.3)"><span style="font-weight:800;color:${commOn()?'var(--success)':'var(--danger)'}">${commOn()?'✅ العمولة مفعّلة':'⛔ العمولة متوقفة'} — ${esc(branchName(state.branch))}</span><span style="font-size:11px;color:var(--text2)">(اضغط للتغيير — الشرائح تبقى محفوظة)</span></label>
       <p style="color:var(--text2);font-size:12px;margin-bottom:14px">إذا وصلت مبيعات الشهر إلى «من مبيعات» تُحسب النسبة على كامل المبيعات. أقل من أول شريحة = لا عمولة. اترك الصف فارغاً لحذفه.</p>
-      <div class="grid-2">${['Q1','Q2','Q3','Q4'].map(q=>{const rows=[...((commissionTiers||{})[q]||[])];while(rows.length<6)rows.push({min:'',rate:''});return`<div class="card-sm"><div style="font-size:12px;font-weight:800;color:var(--text2);margin-bottom:8px">${q} — ${q==='Q1'?'يناير–مارس':q==='Q2'?'أبريل–يونيو':q==='Q3'?'يوليو–سبتمبر':'أكتوبر–ديسمبر'}</div><div style="display:grid;grid-template-columns:2fr 1fr;gap:6px;font-size:11px;color:var(--text3);margin-bottom:4px"><span>من مبيعات (ج.م)</span><span>النسبة %</span></div>${rows.map(r=>`<div style="display:grid;grid-template-columns:2fr 1fr;gap:6px;margin-bottom:6px"><input type="number" class="tier-min" data-q="${q}" value="${r.min}" min="0"><input type="number" class="tier-rate" data-q="${q}" value="${r.rate}" step="0.1" min="0"></div>`).join('')}</div>`}).join('')}</div>
+      <div class="grid-2">${['Q1','Q2','Q3','Q4'].map(q=>{const rows=[...(tf[q]||[])];while(rows.length<6)rows.push({min:'',rate:''});return`<div class="card-sm"><div style="font-size:12px;font-weight:800;color:var(--text2);margin-bottom:8px">${q} — ${q==='Q1'?'يناير–مارس':q==='Q2'?'أبريل–يونيو':q==='Q3'?'يوليو–سبتمبر':'أكتوبر–ديسمبر'}</div><div style="display:grid;grid-template-columns:2fr 1fr;gap:6px;font-size:11px;color:var(--text3);margin-bottom:4px"><span>من مبيعات (ج.م)</span><span>النسبة %</span></div>${rows.map(r=>`<div style="display:grid;grid-template-columns:2fr 1fr;gap:6px;margin-bottom:6px"><input type="number" class="tier-min" data-q="${q}" value="${r.min}" min="0"><input type="number" class="tier-rate" data-q="${q}" value="${r.rate}" step="0.1" min="0"></div>`).join('')}</div>`}).join('')}</div>
     </div>
-    <div class="card"><h3 style="margin-bottom:6px">🎯 أهداف المبيعات</h3>
+    <div class="card"><h3 style="margin-bottom:6px">🎯 أهداف المبيعات — سنة ${ty} <span style="font-size:12px;font-weight:500;color:var(--text3)">(السنة من القائمة اللي فوق في شرائح العمولة)</span></h3>
       <p style="color:var(--text2);font-size:12px;margin-bottom:14px">الهدف يُحسب تلقائياً من شرائح العمولة: مبيعات «الشريحة المستهدفة» × 3 أشهر. يمكنك اختيار شريحة أخرى، أو كتابة هدف يدوي (اتركه فارغاً ليعود تلقائياً).</p>
-      <div class="grid-2" style="margin-bottom:16px">${['Q1','Q2','Q3','Q4'].map(q=>{const t=tiersOfQ(q),tt=targetTierOf(q),auto=autoQuarterTarget(q),man=(qt[q]||{}).target;return`<div class="card-sm"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><span style="font-size:12px;font-weight:800;color:var(--text2)">${q} — ${q==='Q1'?'يناير–مارس':q==='Q2'?'أبريل–يونيو':q==='Q3'?'يوليو–سبتمبر':'أكتوبر–ديسمبر'}</span><span class="badge ${isAutoQuarterTarget(q)?'badge-green':'badge-gold'}">${isAutoQuarterTarget(q)?'تلقائي':'يدوي'}</span></div>
+      <div class="grid-2" style="margin-bottom:16px">${['Q1','Q2','Q3','Q4'].map(q=>{const t=tiersOfQ(q,ty),tt=targetTierOf(q,ty),auto=autoQuarterTarget(q,ty),man=(qt[q]||{}).target;return`<div class="card-sm"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><span style="font-size:12px;font-weight:800;color:var(--text2)">${q} — ${q==='Q1'?'يناير–مارس':q==='Q2'?'أبريل–يونيو':q==='Q3'?'يوليو–سبتمبر':'أكتوبر–ديسمبر'}</span><span class="badge ${isAutoQuarterTarget(q)?'badge-green':'badge-gold'}">${isAutoQuarterTarget(q)?'تلقائي':'يدوي'}</span></div>
         <div class="form-group" style="margin-bottom:8px"><label>الشريحة المستهدفة</label><select class="qt-tier" data-q="${q}">${t.map(x=>`<option value="${x.rate}"${tt&&tt.rate===x.rate?' selected':''}>${x.rate}% — من ${fmtNum(x.min)} ج.م شهرياً</option>`).join('')||'<option value="">لا توجد شرائح</option>'}</select></div>
         <div style="font-size:12px;color:var(--text2);margin-bottom:8px">الهدف التلقائي: <strong style="color:var(--brand)">${fmtNum(auto)} ج.م</strong> <span style="color:var(--text3)">(${fmtNum(auto/3)} شهرياً)</span></div>
         <div class="form-group" style="margin:0"><label>هدف يدوي للربع (اختياري)</label><input type="number" class="qt-inp" data-q="${q}" placeholder="تلقائي: ${fmtNum(auto)}" value="${man>0?man:''}"></div></div>`}).join('')}</div>
       <button class="btn btn-primary" id="save-qt-btn" style="margin-bottom:20px">💾 حفظ الأهداف الفصلية</button>
       <h3 style="margin-bottom:6px;font-size:14px">📅 تخصيص أهداف شهرية</h3>
       <p style="color:var(--text2);font-size:12px;margin-bottom:10px">الافتراضي = هدف الربع ÷ 3. اكتب رقماً لشهر معين فقط إذا أردت هدفاً مختلفاً (مثلاً شهر رمضان).</p>
-      <div class="grid-3">${MONTHS_AR.map((mn,mi)=>{const q2=monthToQuarter(mi),override=((qt[q2]||{}).months||{})[mi];return`<div class="card-sm"><div style="font-size:12px;font-weight:700;color:var(--text2);margin-bottom:5px">${mn} <span style="color:var(--text3)">(${q2})</span></div><input type="number" class="month-target-inp" data-month="${mi}" placeholder="${fmtNum(quarterTarget(q2)/3)}" value="${override!==undefined&&override!==null?override:''}"></div>`}).join('')}</div>
+      <div class="grid-3">${MONTHS_AR.map((mn,mi)=>{const q2=monthToQuarter(mi),override=((qt[q2]||{}).months||{})[mi];return`<div class="card-sm"><div style="font-size:12px;font-weight:700;color:var(--text2);margin-bottom:5px">${mn} <span style="color:var(--text3)">(${q2})</span></div><input type="number" class="month-target-inp" data-month="${mi}" placeholder="${fmtNum(quarterTarget(q2,ty)/3)}" value="${override!==undefined&&override!==null?override:''}"></div>`}).join('')}</div>
       <button class="btn btn-success" id="save-month-targets-btn" style="margin-top:12px">💾 حفظ الأهداف الشهرية</button>
     </div>
     ${renderBackupCard()}
@@ -3045,11 +3054,12 @@ function bindEvents(){
   document.getElementById('bulk-create-users-btn')?.addEventListener('click',bulkCreateAccounts);
   document.querySelectorAll('[data-edit-perms]').forEach(btn=>{btn.onclick=()=>{const idx=+btn.dataset.editPerms;state.modal={type:'edit-perms',user:users[idx],idx};render()}});
   document.getElementById('save-qt-btn')?.addEventListener('click',()=>{
-    document.querySelectorAll('.qt-inp').forEach(inp=>{const q=inp.dataset.q;if(!quarterlyTargets[q])quarterlyTargets[q]={months:{}};const v=inp.value.trim();quarterlyTargets[q].target=v===''||!(+v>0)?null:+v});
-    document.querySelectorAll('.qt-tier').forEach(sel=>{const q=sel.dataset.q;if(!quarterlyTargets[q])quarterlyTargets[q]={months:{}};quarterlyTargets[q].targetRate=sel.value===''?null:+sel.value});
+    const QT=qtEdit(state.tiersYear||state.year);
+    document.querySelectorAll('.qt-inp').forEach(inp=>{const q=inp.dataset.q;if(!QT[q])QT[q]={months:{}};const v=inp.value.trim();QT[q].target=v===''||!(+v>0)?null:+v});
+    document.querySelectorAll('.qt-tier').forEach(sel=>{const q=sel.dataset.q;if(!QT[q])QT[q]={months:{}};QT[q].targetRate=sel.value===''?null:+sel.value});
     saveAll();render();showToast('تم حفظ الأهداف الفصلية ✓');
   });
-  document.querySelectorAll('.qt-tier').forEach(sel=>{sel.onchange=()=>{const q=sel.dataset.q,t=tiersOfQ(q).find(x=>x.rate===+sel.value);const inp=document.querySelector(`.qt-inp[data-q="${q}"]`);if(t&&inp)inp.placeholder='تلقائي: '+fmtNum(t.min*3)}});
+  document.querySelectorAll('.qt-tier').forEach(sel=>{sel.onchange=()=>{const q=sel.dataset.q,t=tiersOfQ(q,state.tiersYear||state.year).find(x=>x.rate===+sel.value);const inp=document.querySelector(`.qt-inp[data-q="${q}"]`);if(t&&inp)inp.placeholder='تلقائي: '+fmtNum(t.min*3)}});
   document.getElementById('comm-on')?.addEventListener('change',e=>{
     const on=e.target.checked;
     if(!confirm(on?`تفعيل العمولة لفرع ${branchName(state.branch)}؟`:`إيقاف العمولة لفرع ${branchName(state.branch)}؟\nلن تُحسب عمولة لأي موظف في هذا الفرع حتى تعيد تفعيلها.`)){e.target.checked=!on;return}
@@ -3062,9 +3072,12 @@ function bindEvents(){
       if(!(+mn>0)||!(+rt>0)){showToast(`${q}: أدخل المبيعات والنسبة معاً (أرقام أكبر من صفر)`,'error');return}
       out[q].push({min:+mn,rate:+rt})}
     Object.keys(out).forEach(q=>out[q].sort((a,b)=>a.min-b.min));
-    out._v=2;if(commissionTiers&&commissionTiers.off)out.off=true;commissionTiers=out;saveAll();render();showToast('تم حفظ شرائح العمولة ✓ — الأهداف التلقائية تحدّثت');
+    const y=state.tiersYear||state.year;if(!commissionTiers.years)commissionTiers.years={};
+    commissionTiers.years[y]={Q1:out.Q1,Q2:out.Q2,Q3:out.Q3,Q4:out.Q4}; // only this year — the shared values and other years stay as they are
+    saveAll();render();showToast(`تم حفظ شرائح العمولة لسنة ${y} ✓ — باقي السنين ما اتغيرتش`);
   });
-  document.getElementById('save-month-targets-btn')?.addEventListener('click',()=>{document.querySelectorAll('.month-target-inp').forEach(inp=>{const mi=+inp.dataset.month,q=monthToQuarter(mi);if(!quarterlyTargets[q])quarterlyTargets[q]={target:0,months:{}};if(!quarterlyTargets[q].months)quarterlyTargets[q].months={};const val=inp.value.trim();if(val===''){delete quarterlyTargets[q].months[mi]}else{quarterlyTargets[q].months[mi]=+val}});saveAll();render();showToast('تم حفظ الأهداف الشهرية ✓')});
+  document.getElementById('tiers-year')?.addEventListener('change',e=>{state.tiersYear=+e.target.value;render()});
+  document.getElementById('save-month-targets-btn')?.addEventListener('click',()=>{const QT=qtEdit(state.tiersYear||state.year);document.querySelectorAll('.month-target-inp').forEach(inp=>{const mi=+inp.dataset.month,q=monthToQuarter(mi);if(!QT[q])QT[q]={target:0,months:{}};if(!QT[q].months)QT[q].months={};const val=inp.value.trim();if(val===''){delete QT[q].months[mi]}else{QT[q].months[mi]=+val}});saveAll();render();showToast('تم حفظ الأهداف الشهرية ✓')});
   document.getElementById('force-load-btn')?.addEventListener('click',async()=>{
     try{await _saveChain;await loadStaffData();await loadUsers();render();showToast('تم التحديث من السحابة ✓')}catch(e){showToast('فشل التحديث: '+errMsg(e),'error')}
   });
